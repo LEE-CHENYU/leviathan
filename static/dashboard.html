@@ -3,266 +3,1796 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Leviathan — Live World</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <title>Leviathan — Live World Observer</title>
   <style>
     :root {
-      --bg: #060608;
-      --card: #0c0c10;
-      --border: #1e1e28;
-      --text: #8a8a96;
-      --bright: #d0d0da;
-      --accent: #b8a0d0;
-      --danger: #c87070;
-      --ok: #70c890;
-      --mono: 'JetBrains Mono', monospace;
+      --bg: #080a0f;
+      --bg-elev: #0e121a;
+      --card: #121722;
+      --card-hover: #171e2c;
+      --border: #1f2839;
+      --border-strong: #2d3a52;
+      --text: #94a3b8;
+      --text-dim: #64748b;
+      --bright: #e2e8f0;
+      --white: #f8fafc;
+      --trade: #34d399;
+      --trade-bg: rgba(52, 211, 153, 0.12);
+      --attack: #f87171;
+      --attack-bg: rgba(248, 113, 113, 0.14);
+      --land: #fbbf24;
+      --land-bg: rgba(251, 191, 36, 0.13);
+      --msg: #38bdf8;
+      --msg-bg: rgba(56, 189, 248, 0.12);
+      --law: #a78bfa;
+      --law-bg: rgba(167, 139, 250, 0.14);
+      --mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: var(--mono);
+    html, body {
       background: var(--bg);
       color: var(--text);
+      font-family: var(--sans);
       font-size: 13px;
-      line-height: 1.5;
-      padding: 24px;
+      line-height: 1.45;
+      min-height: 100vh;
     }
-    h1 {
-      color: var(--bright);
-      font-size: 18px;
-      font-weight: 500;
-      letter-spacing: 0.08em;
-      margin-bottom: 4px;
-    }
-    .sub {
-      color: var(--text);
-      font-size: 11px;
-      margin-bottom: 24px;
-    }
-    .sub a { color: var(--accent); text-decoration: none; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    a { color: var(--msg); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top Command Bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(8, 10, 15, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
       gap: 12px;
-      margin-bottom: 24px;
     }
-    .card {
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      font-family: var(--mono);
+      font-size: 16px;
+      letter-spacing: 0.14em;
+      color: var(--white);
+      font-weight: 700;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+    }
+    .pill.live { background: rgba(52,211,153,0.14); color: var(--trade); border-color: rgba(52,211,153,0.3); }
+    .pill.paused { background: rgba(251,191,36,0.14); color: var(--land); border-color: rgba(251,191,36,0.3); }
+    .pill.offline { background: rgba(248,113,113,0.15); color: var(--attack); border-color: rgba(248,113,113,0.3); }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+    .season-pill {
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--bright);
+    }
+    .season-Spring { color: #4ade80; border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); }
+    .season-Summer { color: #facc15; border-color: rgba(250,204,21,0.35); background: rgba(250,204,21,0.08); }
+    .season-Autumn { color: #fb923c; border-color: rgba(251,146,60,0.35); background: rgba(251,146,60,0.08); }
+    .season-Winter { color: #60a5fa; border-color: rgba(96,165,250,0.4); background: rgba(96,165,250,0.12); }
+
+    .round-meter {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 210px;
+    }
+    .round-meter .label {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--bright);
+      white-space: nowrap;
+    }
+    .bar-track {
+      flex: 1;
+      height: 6px;
+      background: #1a2233;
+      border-radius: 999px;
+      overflow: hidden;
+      min-width: 90px;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--msg), var(--law));
+      border-radius: 999px;
+      transition: width 0.25s linear;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--card);
+      color: var(--bright);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    button:hover { background: var(--card-hover); border-color: #475569; }
+    button:active { transform: translateY(1px); }
+    button.danger { color: var(--attack); border-color: rgba(248,113,113,0.4); }
+    button.danger:hover { background: rgba(248,113,113,0.12); }
+    button.active {
+      background: rgba(56,189,248,0.16);
+      border-color: rgba(56,189,248,0.5);
+      color: var(--white);
+    }
+
+    main {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 16px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    #error-banner {
+      display: none;
+      background: var(--attack-bg);
+      border: 1px solid rgba(248,113,113,0.4);
+      color: #fecaca;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    .kpi {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 14px 16px;
+      border-radius: 10px;
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
     }
-    .card .val {
-      font-size: 22px;
-      font-weight: 700;
-      color: var(--bright);
-      display: block;
-    }
-    .card .lbl {
+    .kpi .k-lbl {
       font-size: 10px;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      margin-top: 4px;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
     }
-    .status-pill {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 3px;
+    .kpi .k-val {
+      font-family: var(--mono);
+      font-size: 21px;
+      font-weight: 700;
+      color: var(--white);
+    }
+    .kpi .k-sub {
+      font-family: var(--mono);
       font-size: 11px;
-      font-weight: 500;
+      color: var(--text);
     }
-    .status-pill.ok { background: #70c89022; color: var(--ok); }
-    .status-pill.warn { background: #c8a07022; color: #c8a070; }
-    .status-pill.err { background: #c8707022; color: var(--danger); }
-    section { margin-bottom: 28px; }
-    section h2 {
+
+    /* Primary 2-column stage */
+    .stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1120px) {
+      .stage { grid-template-columns: 1fr; }
+    }
+
+    .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-head {
+      padding: 10px 14px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .panel-head h2 {
+      font-family: var(--mono);
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.1em;
-      color: var(--accent);
-      margin-bottom: 10px;
+      color: var(--bright);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
     }
+    .panel-body {
+      padding: 12px 14px;
+    }
+
+    /* Map area */
+    .map-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #07090e;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 10px;
+      min-height: 410px;
+    }
+    #map-canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      cursor: crosshair;
+      border-radius: 4px;
+    }
+    #map-tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 200;
+      background: rgba(11, 15, 24, 0.96);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 11px;
+      color: var(--bright);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      display: none;
+      max-width: 260px;
+    }
+    .map-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--text);
+      align-items: center;
+      justify-content: space-between;
+    }
+    .legend-items { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; }
+    .swatch-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+    .swatch-dash { display: inline-block; width: 16px; height: 0; border-top: 2px dashed; }
+
+    .chip-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .chip.on {
+      background: rgba(148, 163, 184, 0.16);
+      border-color: var(--bright);
+      color: var(--white);
+    }
+    .chip.on.c-attack { background: var(--attack-bg); border-color: var(--attack); color: var(--attack); }
+    .chip.on.c-trade { background: var(--trade-bg); border-color: var(--trade); color: var(--trade); }
+    .chip.on.c-msg { background: var(--msg-bg); border-color: var(--msg); color: var(--msg); }
+    .chip.on.c-law { background: var(--law-bg); border-color: var(--law); color: var(--law); }
+    .chip.on.c-land { background: var(--land-bg); border-color: var(--land); color: var(--land); }
+
+    .round-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .round-nav button { padding: 2px 7px; font-size: 11px; }
+
+    /* Sub-grid under Map: Interaction Graph + Economy Charts */
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 16px;
+    }
+    @media (max-width: 780px) { .sub-grid { grid-template-columns: 1fr; } }
+
+    .svg-box {
+      width: 100%;
+      background: #090c12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    /* Chronicle & Comms — block layout prevents Safari/WebKit flex-squishing */
+    .scroll-list {
+      display: block;
+      max-height: 380px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 4px;
+    }
+    .scroll-list > * + * { margin-top: 8px; }
+    .scroll-list.comms-list { max-height: 240px; }
+    .scroll-list::-webkit-scrollbar { width: 6px; }
+    .scroll-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+
+    .round-group {
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0c1018;
+      overflow: hidden;
+    }
+    .round-group-hdr {
+      padding: 5px 10px;
+      background: #101622;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .ev-row {
+      padding: 6px 10px;
+      border-bottom: 1px solid rgba(31, 40, 57, 0.55);
+      font-size: 12px;
+      color: var(--bright);
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+    .ev-row:last-child { border-bottom: none; }
+    .ev-tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .ev-tag.attack { background: var(--attack-bg); color: var(--attack); }
+    .ev-tag.offer { background: var(--trade-bg); color: var(--trade); }
+    .ev-tag.offer_land, .ev-tag.expand { background: var(--land-bg); color: var(--land); }
+    .ev-tag.message { background: var(--msg-bg); color: var(--msg); }
+    .ev-tag.law { background: var(--law-bg); color: var(--law); }
+    .ev-tag.death { background: rgba(239,68,68,0.28); color: #fca5a5; }
+
+    .agent-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-weight: 600;
+      color: var(--white);
+      cursor: pointer;
+    }
+    .agent-badge:hover { text-decoration: underline; }
+    .agent-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* Comms bubble */
+    .comm-item {
+      flex-shrink: 0;
+      background: #0c111a;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--msg);
+      border-radius: 6px;
+      padding: 7px 10px;
+    }
+    .comm-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      margin-bottom: 3px;
+    }
+    .comm-text {
+      color: var(--white);
+      font-size: 12px;
+      font-style: italic;
+    }
+
+    /* Laws / Mechanisms */
+    .law-card {
+      flex-shrink: 0;
+      background: #0c1018;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .law-card.status-active { border-left: 3px solid var(--trade); }
+    .law-card.status-pending_vote, .law-card.status-canary_clean, .law-card.status-canary_flagged { border-left: 3px solid var(--land); }
+    .law-card.status-rejected { border-left: 3px solid var(--attack); opacity: 0.72; }
+    .law-card.status-superseded { border-left: 3px solid var(--text-dim); opacity: 0.65; }
+    .law-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .law-title { color: var(--white); font-weight: 600; font-size: 12px; }
+    .law-status {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .law-status.active { background: var(--trade-bg); color: var(--trade); }
+    .law-status.pending { background: var(--land-bg); color: var(--land); }
+    .law-status.rejected { background: var(--attack-bg); color: var(--attack); }
+    .law-status.superseded { background: rgba(100,116,139,0.2); color: var(--text); }
+    .vote-bar {
+      height: 5px;
+      background: #1a2233;
+      border-radius: 4px;
+      overflow: hidden;
+      display: flex;
+    }
+    .vote-yes { background: var(--trade); height: 100%; }
+    .vote-no { background: var(--attack); height: 100%; }
+    details summary {
+      cursor: pointer;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--msg);
+      user-select: none;
+    }
+    pre.code-block {
+      margin-top: 6px;
+      background: #06080d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #cbd5e1;
+      overflow-x: auto;
+      white-space: pre;
+      line-height: 1.4;
+    }
+
+    /* Roster Table & Inspector */
+    .table-wrap { overflow-x: auto; }
     table {
       width: 100%;
       border-collapse: collapse;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      overflow: hidden;
+      font-size: 12px;
     }
     th, td {
       text-align: left;
-      padding: 8px 12px;
+      padding: 8px 10px;
       border-bottom: 1px solid var(--border);
+      white-space: nowrap;
     }
     th {
+      font-family: var(--mono);
       font-size: 10px;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--text);
-      background: #08080c;
+      letter-spacing: 0.07em;
+      color: var(--text-dim);
+      background: #0c1018;
     }
-    tr:last-child td { border-bottom: none; }
-    td.num { text-align: right; font-variant-numeric: tabular-nums; }
-    #events {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 12px 16px;
-      max-height: 200px;
-      overflow-y: auto;
-      font-size: 12px;
+    tbody tr { cursor: pointer; transition: background 0.12s; }
+    tbody tr:hover { background: var(--card-hover); }
+    tbody tr.selected { background: rgba(56, 189, 248, 0.10); }
+    tbody tr.dead { opacity: 0.5; }
+    td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .mini-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 105px;
     }
-    #events .line { margin-bottom: 4px; color: var(--bright); }
-    #events .line.dim { color: var(--text); }
-    #error {
-      color: var(--danger);
-      margin-bottom: 16px;
+    .mini-track {
+      flex: 1;
+      height: 6px;
+      background: #1a2233;
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+    .mini-fill { height: 100%; border-radius: 999px; }
+    .spoil-tick {
+      position: absolute;
+      top: 0; bottom: 0; width: 1px;
+      background: rgba(251,191,36,0.7);
+    }
+
+    .inspector {
+      margin-top: 12px;
+      background: #0b0f17;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 14px;
       display: none;
     }
-    .footer {
-      margin-top: 32px;
-      font-size: 11px;
-      color: #4a4a58;
+    .inspector.open { display: block; }
+    .insp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 14px;
+      margin-top: 10px;
     }
+    @media (max-width: 900px) { .insp-grid { grid-template-columns: 1fr; } }
+
+    .empty-note {
+      color: var(--text-dim);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 14px 8px;
+      text-align: center;
+    }
+    .pos { color: var(--trade); }
+    .neg { color: var(--attack); }
   </style>
 </head>
 <body>
-  <h1>LEVIATHAN</h1>
-  <p class="sub">
-    Live world observer &mdash;
-    <span id="conn-status" class="status-pill warn">connecting</span>
-    &nbsp;|&nbsp;
-    <a href="/about">About</a>
-    &nbsp;|&nbsp;
-    <a href="/docs" target="_blank">API docs</a>
-  </p>
-  <p id="error"></p>
+  <header>
+    <div class="brand">
+      <h1>LEVIATHAN</h1>
+      <span id="conn-pill" class="pill offline"><span class="dot"></span><span id="conn-text">connecting</span></span>
+      <span id="season-pill" class="season-pill">Spring 1.05x</span>
+    </div>
 
-  <div class="grid" id="stats">
-    <div class="card"><span class="val" id="s-round">&mdash;</span><span class="lbl">Round</span></div>
-    <div class="card"><span class="val" id="s-pop">&mdash;</span><span class="lbl">Population</span></div>
-    <div class="card"><span class="val" id="s-vit">&mdash;</span><span class="lbl">Total vitality</span></div>
-    <div class="card"><span class="val" id="s-gini">&mdash;</span><span class="lbl">Gini</span></div>
-    <div class="card"><span class="val" id="s-trade">&mdash;</span><span class="lbl">Trade volume</span></div>
-    <div class="card"><span class="val" id="s-conflict">&mdash;</span><span class="lbl">Conflicts</span></div>
-    <div class="card"><span class="val" id="s-mech">&mdash;</span><span class="lbl">Mechanisms</span></div>
-    <div class="card"><span class="val" id="s-deadline">&mdash;</span><span class="lbl">Round state</span></div>
-  </div>
+    <div class="round-meter">
+      <span class="label" id="round-label">Round —</span>
+      <div class="bar-track"><div class="bar-fill" id="round-progress" style="width:0%"></div></div>
+      <span class="label" id="round-timer">—</span>
+    </div>
 
-  <section>
-    <h2>Members</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Name</th>
-          <th class="num">Vitality</th>
-          <th class="num">Cargo</th>
-          <th class="num">Land</th>
-        </tr>
-      </thead>
-      <tbody id="members"></tbody>
-    </table>
-  </section>
+    <div class="controls">
+      <button id="btn-pause" onclick="togglePause()">Pause</button>
+      <button class="danger" id="btn-reset" onclick="resetWorld()">Reset World</button>
+      <a href="/about" style="font-family:var(--mono);font-size:11px;padding:0 4px;">About</a>
+      <a href="/docs" target="_blank" style="font-family:var(--mono);font-size:11px;padding:0 4px;">API</a>
+    </div>
+  </header>
 
-  <section>
-    <h2>Recent events</h2>
-    <div id="events"><div class="line dim">Waiting for data&hellip;</div></div>
-  </section>
+  <main>
+    <div id="error-banner"></div>
 
-  <p class="footer">Refreshes every 2s from <code id="api-base"></code></p>
+    <!-- KPI Strip -->
+    <div class="kpi-grid">
+      <div class="kpi"><span class="k-lbl">Population</span><span class="k-val" id="k-pop">—</span><span class="k-sub" id="k-pop-sub">alive</span></div>
+      <div class="kpi"><span class="k-lbl">Avg Vitality</span><span class="k-val" id="k-vit">—</span><span class="k-sub" id="k-vit-sub">total —</span></div>
+      <div class="kpi"><span class="k-lbl">Trade Volume</span><span class="k-val" id="k-trade" style="color:var(--trade)">—</span><span class="k-sub" id="k-trade-sub">this round</span></div>
+      <div class="kpi"><span class="k-lbl">Conflicts</span><span class="k-val" id="k-conf" style="color:var(--attack)">—</span><span class="k-sub" id="k-conf-sub">this round</span></div>
+      <div class="kpi"><span class="k-lbl">Inequality (Gini)</span><span class="k-val" id="k-gini">—</span><span class="k-sub" id="k-gini-sub">vitality spread</span></div>
+      <div class="kpi"><span class="k-lbl">Standing Laws</span><span class="k-val" id="k-laws" style="color:var(--law)">—</span><span class="k-sub" id="k-laws-sub">0 voting</span></div>
+    </div>
+
+    <!-- Primary 2-column stage -->
+    <div class="stage">
+      <!-- LEFT: Map + Interaction Graph + Charts -->
+      <div class="col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>🗺️ Territory &amp; Interaction Map</h2>
+            <div class="chip-row">
+              <button class="chip on c-attack" data-layer="attack" onclick="toggleLayer('attack', this)">⚔️ Attacks</button>
+              <button class="chip on c-trade" data-layer="offer" onclick="toggleLayer('offer', this)">🤝 Trade</button>
+              <button class="chip on c-msg" data-layer="message" onclick="toggleLayer('message', this)">💬 Comms</button>
+              <button class="chip on" data-layer="allies" onclick="toggleLayer('allies', this)">🛡️ Allies</button>
+              <span class="round-nav">
+                <button onclick="stepMapRound(-1)" title="Previous round">&lsaquo;</button>
+                <span id="map-round-badge" style="min-width:54px;text-align:center;color:var(--bright)">Live</span>
+                <button onclick="stepMapRound(1)" title="Next round">&rsaquo;</button>
+                <button onclick="pinLiveRound()" title="Jump to live">Live</button>
+              </span>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="map-wrap">
+              <canvas id="map-canvas" width="560" height="440"></canvas>
+            </div>
+            <div class="map-legend">
+              <div class="legend-items">
+                <span class="legend-item"><span class="swatch-line" style="background:var(--attack)"></span>Attack</span>
+                <span class="legend-item"><span class="swatch-line" style="background:var(--trade)"></span>Trade / Reciprocal</span>
+                <span class="legend-item"><span class="swatch-dash" style="border-color:var(--land)"></span>Land Gift</span>
+                <span class="legend-item"><span class="swatch-dash" style="border-color:var(--msg)"></span>Message</span>
+                <span class="legend-item"><span class="swatch-line" style="background:rgba(52,211,153,0.45)"></span>Alliance</span>
+              </div>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)" id="map-hint">Hover tile for stats · Click territory to inspect</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>🕸️ Alliance &amp; Rivalry Graph</h2>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)">cumulative memory</span>
+            </div>
+            <div class="panel-body">
+              <div class="svg-box">
+                <svg id="network-svg" viewBox="0 0 340 250" width="100%" height="235"></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>📈 Survival, Trade &amp; Conflict</h2>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)">blue bands = Winter</span>
+            </div>
+            <div class="panel-body">
+              <div class="svg-box">
+                <svg id="chart-svg" viewBox="0 0 420 250" width="100%" height="235"></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Live Chronicle + Diplomatic Comms + Standing Laws -->
+      <div class="col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>📜 Live Chronicle</h2>
+            <div class="chip-row" id="chronicle-filters">
+              <button class="chip on" onclick="setChronicleFilter('key', this)" title="Key interactions (hides routine messages & small law ticks)">Highlights</button>
+              <button class="chip" onclick="setChronicleFilter('all', this)">All</button>
+              <button class="chip c-attack" onclick="setChronicleFilter('attack', this)">⚔️</button>
+              <button class="chip c-trade" onclick="setChronicleFilter('offer', this)">🤝</button>
+              <button class="chip c-msg" onclick="setChronicleFilter('message', this)">💬</button>
+              <button class="chip c-law" onclick="setChronicleFilter('law', this)">⚖️</button>
+              <button class="chip c-land" onclick="setChronicleFilter('land', this)">🗺️</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list" id="chronicle-list">
+              <div class="empty-note">Waiting for round events…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>💬 Diplomatic Comms</h2>
+            <span class="mono" style="font-size:10px;color:var(--text-dim)" id="comms-count">0 messages</span>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list comms-list" id="comms-list">
+              <div class="empty-note">No diplomatic messages yet…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>⚖️ Standing Laws &amp; Governance</h2>
+            <div class="chip-row">
+              <button class="chip on c-trade" onclick="setLawTab('active', this)">Active</button>
+              <button class="chip c-land" onclick="setLawTab('voting', this)">Voting</button>
+              <button class="chip" onclick="setLawTab('all', this)">All</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list" style="max-height:260px" id="laws-list">
+              <div class="empty-note">No laws proposed yet…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom: Member Roster + Agent Inspector -->
+    <div class="panel">
+      <div class="panel-head">
+        <h2>👥 Island Citizens &amp; Strategy Inspector</h2>
+        <span class="mono" style="font-size:10px;color:var(--text-dim)">Click any citizen to inspect their Python action code, memory &amp; comms</span>
+      </div>
+      <div class="panel-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Citizen</th>
+                <th>Vitality</th>
+                <th>Cargo <span style="font-weight:400;color:var(--text-dim)">(spoil&gt;40)</span></th>
+                <th class="num">Land</th>
+                <th class="num">Prod / Cons</th>
+                <th class="num">Net/r</th>
+                <th class="num">Age</th>
+                <th>Allies</th>
+                <th>Last Round</th>
+              </tr>
+            </thead>
+            <tbody id="roster-body">
+              <tr><td colspan="9" class="empty-note">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="agent-inspector" class="inspector"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="map-tooltip"></div>
 
   <script>
     const BASE = window.location.origin;
-    document.getElementById('api-base').textContent = BASE;
 
-    function setConn(ok, msg) {
-      const el = document.getElementById('conn-status');
-      el.textContent = msg;
-      el.className = 'status-pill ' + (ok ? 'ok' : 'warn');
+    // Distinct, accessible palette for up to 12 members (overrides dark/muddy random RGBs)
+    const PALETTE = [
+      '#f97316', // 0 orange (Expansionist)
+      '#34d399', // 1 emerald (Diplomat)
+      '#38bdf8', // 2 sky (Strategist)
+      '#a78bfa', // 3 violet (Reformer)
+      '#fbbf24', // 4 amber (Merchant)
+      '#f472b6', // 5 pink
+      '#2dd4bf', // 6 teal
+      '#fb7185', // 7 rose
+      '#818cf8', // 8 indigo
+      '#a3e635', // 9 lime
+    ];
+
+    const state = {
+      data: null,
+      layers: { attack: true, offer: true, message: true, allies: true },
+      chronicleFilter: 'key',
+      lawTab: 'active',
+      selectedMemberId: null,
+      pinnedRoundId: null, // null = live latest round
+      lastFetchMs: 0,
+      deadlineSnapshot: null,
+      mapGeom: null,
+      lastKeys: { chronicle: '', comms: '', laws: '' },
+      openLawIds: new Set(),
+    };
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function memberColor(id) {
+      const idx = Math.abs(Number(id) || 0) % PALETTE.length;
+      return PALETTE[idx];
+    }
+
+    function memberLabel(id) {
+      const dir = state.data && state.data.member_directory;
+      const info = dir && dir[String(id)];
+      if (!info) return 'm' + id;
+      return info.agent_name || info.name || ('m' + id);
+    }
+
+    function badgeHtml(id) {
+      const col = memberColor(id);
+      const label = esc(memberLabel(id));
+      return `<span class="agent-badge" onclick="selectMember(${Number(id)})"><span class="agent-dot" style="background:${col}"></span>${label}</span>`;
+    }
+
+    function seasonForRound(r) {
+      const p = ((Math.max(1, r) - 1) % 12);
+      if (p < 3) return { name: 'Spring', icon: '🌱', mult: 1.05 };
+      if (p < 6) return { name: 'Summer', icon: '☀️', mult: 1.20 };
+      if (p < 9) return { name: 'Autumn', icon: '🍂', mult: 1.00 };
+      return { name: 'Winter', icon: '❄️', mult: 0.72 };
+    }
+
+    function toggleLayer(name, btn) {
+      state.layers[name] = !state.layers[name];
+      btn.classList.toggle('on', state.layers[name]);
+      renderMap();
+    }
+
+    function setChronicleFilter(f, btn) {
+      state.chronicleFilter = f;
+      document.querySelectorAll('#chronicle-filters .chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      renderChronicle();
+    }
+
+    function setLawTab(tab, btn) {
+      state.lawTab = tab;
+      btn.parentElement.querySelectorAll('.chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      renderLaws();
+    }
+
+    function selectMember(id) {
+      state.selectedMemberId = (state.selectedMemberId === id) ? null : id;
+      renderRoster();
+      renderInspector();
+      renderMap();
+      renderNetwork();
+    }
+
+    function stepMapRound(delta) {
+      if (!state.data || !state.data.chronicle || !state.data.chronicle.length) return;
+      const rounds = state.data.chronicle.map(c => c.round_id);
+      const cur = state.pinnedRoundId ?? rounds[rounds.length - 1];
+      const idx = rounds.indexOf(cur);
+      const nextIdx = Math.max(0, Math.min(rounds.length - 1, (idx === -1 ? rounds.length - 1 : idx) + delta));
+      state.pinnedRoundId = rounds[nextIdx];
+      renderMap();
+    }
+
+    function pinLiveRound() {
+      state.pinnedRoundId = null;
+      renderMap();
+    }
+
+    async function togglePause() {
+      if (!state.data) return;
+      const paused = state.data.world.paused;
+      const ep = paused ? '/v1/admin/resume' : '/v1/admin/pause';
+      try {
+        const res = await fetch(BASE + ep, { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        await refresh();
+      } catch (e) {
+        showError('Pause/Resume failed: ' + e.message);
+      }
+    }
+
+    async function resetWorld() {
+      if (!confirm('Reset the island to Round 1 with a fresh random map? Running bots will automatically re-join.')) return;
+      try {
+        const res = await fetch(BASE + '/v1/admin/reset', { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.pinnedRoundId = null;
+        state.selectedMemberId = null;
+        state.lastKeys = { chronicle: '', comms: '', laws: '' };
+        state.openLawIds.clear();
+        await refresh();
+      } catch (e) {
+        showError('Reset failed: ' + e.message);
+      }
     }
 
     function showError(msg) {
-      const el = document.getElementById('error');
-      if (msg) {
-        el.textContent = msg;
-        el.style.display = 'block';
-      } else {
-        el.style.display = 'none';
+      const el = document.getElementById('error-banner');
+      if (msg) { el.textContent = msg; el.style.display = 'block'; }
+      else { el.style.display = 'none'; }
+    }
+
+    function getDisplayRoundChronicle() {
+      const ch = (state.data && state.data.chronicle) || [];
+      if (!ch.length) return { round_id: state.data?.world?.round_id || 0, events: [] };
+      if (state.pinnedRoundId !== null) {
+        const found = ch.find(c => c.round_id === state.pinnedRoundId);
+        if (found) return found;
+      }
+      return ch[ch.length - 1];
+    }
+
+    // ──────────────────────────────────────────────
+    // 1. Interactive 2D Territory & Interaction Map
+    // ──────────────────────────────────────────────
+    function renderMap() {
+      const canvas = document.getElementById('map-canvas');
+      const ctx = canvas.getContext('2d');
+      const snap = state.data && state.data.snapshot;
+      if (!snap || !snap.land || !snap.land.owner_grid) return;
+
+      const grid = snap.land.owner_grid;
+      const rows = grid.length;
+      const cols = grid[0].length;
+      const dpr = window.devicePixelRatio || 1;
+      const wrapW = Math.min(620, Math.max(360, canvas.parentElement.clientWidth - 20));
+      const cell = Math.max(18, Math.floor(Math.min(wrapW / cols, 460 / rows)));
+      const pad = 16;
+      const cssW = cols * cell + pad * 2;
+      const cssH = rows * cell + pad * 2;
+
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      state.mapGeom = { rows, cols, cell, pad, grid };
+
+      const roundObj = getDisplayRoundChronicle();
+      const roundEvents = roundObj.events || [];
+      const badge = document.getElementById('map-round-badge');
+      badge.textContent = state.pinnedRoundId !== null ? `R${roundObj.round_id}` : `Live R${roundObj.round_id}`;
+
+      // Track newly expanded / transferred tiles this round
+      const newTiles = new Set();
+      for (const ev of roundEvents) {
+        if ((ev.type === 'expand' || ev.type === 'offer_land') && ev.coord) {
+          newTiles.add(ev.coord[0] + ',' + ev.coord[1]);
+        }
+      }
+
+      // Clear background
+      ctx.fillStyle = '#07090e';
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      // Draw tiles + compute centroids per living owner
+      const sums = {};
+      const selId = state.selectedMemberId;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const owner = grid[r][c];
+          const x = pad + c * cell;
+          const y = pad + r * cell;
+
+          if (owner < 0) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#0d121c' : '#0b0f18';
+            ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+          } else {
+            const col = memberColor(owner);
+            const isDim = selId !== null && selId !== owner;
+            ctx.globalAlpha = isDim ? 0.25 : 0.72;
+            ctx.fillStyle = col;
+            ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+            ctx.globalAlpha = 1.0;
+
+            // Crisp polity outer borders
+            ctx.strokeStyle = isDim ? 'rgba(255,255,255,0.12)' : col;
+            ctx.lineWidth = (selId === owner) ? 2.2 : 1.4;
+            const topDiff = r === 0 || grid[r - 1][c] !== owner;
+            const botDiff = r === rows - 1 || grid[r + 1][c] !== owner;
+            const leftDiff = c === 0 || grid[r][c - 1] !== owner;
+            const rightDiff = c === cols - 1 || grid[r][c + 1] !== owner;
+            ctx.beginPath();
+            if (topDiff) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + cell - 1, y + 1); }
+            if (botDiff) { ctx.moveTo(x + 1, y + cell - 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+            if (leftDiff) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + 1, y + cell - 1); }
+            if (rightDiff) { ctx.moveTo(x + cell - 1, y + 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+            ctx.stroke();
+
+            // Newly expanded tile highlight
+            if (newTiles.has(r + ',' + c)) {
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(x + 3, y + 3, cell - 6, cell - 6);
+            }
+
+            if (!sums[owner]) sums[owner] = { sx: 0, sy: 0, n: 0, tiles: [] };
+            sums[owner].sx += x + cell / 2;
+            sums[owner].sy += y + cell / 2;
+            sums[owner].n += 1;
+            sums[owner].tiles.push({ x: x + cell / 2, y: y + cell / 2 });
+          }
+        }
+      }
+
+      // Compute anchor point per member (tile closest to average centroid so badge sits ON owned land)
+      const anchors = {};
+      for (const [idStr, s] of Object.entries(sums)) {
+        const cx = s.sx / s.n;
+        const cy = s.sy / s.n;
+        let best = s.tiles[0], bestD = Infinity;
+        for (const t of s.tiles) {
+          const d = (t.x - cx) ** 2 + (t.y - cy) ** 2;
+          if (d < bestD) { bestD = d; best = t; }
+        }
+        anchors[idStr] = best;
+      }
+
+      // Helper to draw curved interaction arrow between two anchors
+      function drawArc(fromId, toId, color, opts = {}) {
+        const a = anchors[String(fromId)];
+        const b = anchors[String(toId)];
+        if (!a || !b) return;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const curve = (opts.curve ?? 26) * (fromId < toId ? 1 : -1);
+        const mx = (a.x + b.x) / 2 - (dy / dist) * curve;
+        const my = (a.y + b.y) / 2 + (dx / dist) * curve;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = opts.width || 2.2;
+        if (opts.dash) ctx.setLineDash(opts.dash);
+        ctx.globalAlpha = opts.alpha ?? 0.92;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+
+        // Arrowhead near target
+        if (opts.arrow !== false) {
+          const t = 0.82;
+          const px = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * mx + t * t * b.x;
+          const py = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * my + t * t * b.y;
+          const tx = 2 * (1 - t) * (mx - a.x) + 2 * t * (b.x - mx);
+          const ty = 2 * (1 - t) * (my - a.y) + 2 * t * (b.y - my);
+          const ang = Math.atan2(ty, tx);
+          const sz = opts.headSize || 8;
+          ctx.setLineDash([]);
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(px + Math.cos(ang) * sz * 0.6, py + Math.sin(ang) * sz * 0.6);
+          ctx.lineTo(px - Math.cos(ang - 0.5) * sz, py - Math.sin(ang - 0.5) * sz);
+          ctx.lineTo(px - Math.cos(ang + 0.5) * sz, py - Math.sin(ang + 0.5) * sz);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Optional midpoint pill label
+        if (opts.label) {
+          const lx = 0.25 * a.x + 0.5 * mx + 0.25 * b.x;
+          const ly = 0.25 * a.y + 0.5 * my + 0.25 * b.y;
+          ctx.font = '700 10px ui-monospace, monospace';
+          const tw = ctx.measureText(opts.label).width + 8;
+          ctx.fillStyle = 'rgba(8, 10, 15, 0.88)';
+          ctx.fillRect(lx - tw / 2, ly - 8, tw, 15);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([]);
+          ctx.strokeRect(lx - tw / 2, ly - 8, tw, 15);
+          ctx.fillStyle = color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(opts.label, lx, ly);
+        }
+        ctx.restore();
+      }
+
+      // Layer 1: Standing Bilateral Alliances
+      if (state.layers.allies) {
+        const drawn = new Set();
+        for (const m of snap.members) {
+          for (const allyId of (m.allies || [])) {
+            const key = [Math.min(m.id, allyId), Math.max(m.id, allyId)].join('-');
+            if (drawn.has(key)) continue;
+            drawn.add(key);
+            drawArc(m.id, allyId, 'rgba(52, 211, 153, 0.36)', { curve: 10, width: 2.5, arrow: false, alpha: 0.55 });
+          }
+        }
+      }
+
+      // Layer 2: Messages (cyan dotted arcs)
+      if (state.layers.message) {
+        const seenMsg = new Set();
+        for (const ev of roundEvents) {
+          if (ev.type === 'message') {
+            const key = ev.from_id + '->' + ev.to_id;
+            if (seenMsg.has(key)) continue;
+            seenMsg.add(key);
+            drawArc(ev.from_id, ev.to_id, '#38bdf8', { curve: 38, width: 1.5, dash: [4, 4], headSize: 6, alpha: 0.72 });
+          }
+        }
+      }
+
+      // Layer 3: Offers & Land Transfers
+      if (state.layers.offer) {
+        for (const ev of roundEvents) {
+          if (ev.type === 'offer') {
+            const lbl = ev.reciprocal ? `+${ev.amount.toFixed(0)}★` : `+${ev.amount.toFixed(0)}`;
+            drawArc(ev.actor_id, ev.target_id, '#34d399', { curve: 22, width: ev.reciprocal ? 2.8 : 2.0, label: lbl });
+          } else if (ev.type === 'offer_land') {
+            drawArc(ev.actor_id, ev.target_id, '#fbbf24', { curve: 28, width: 2.2, dash: [6, 3], label: 'LAND' });
+          }
+        }
+      }
+
+      // Layer 4: Attacks (bold crimson arrows)
+      if (state.layers.attack) {
+        for (const ev of roundEvents) {
+          if (ev.type === 'attack') {
+            drawArc(ev.actor_id, ev.target_id, '#f87171', {
+              curve: 16, width: 3.0, label: `⚔-${ev.damage.toFixed(0)}`, headSize: 9,
+            });
+          }
+        }
+      }
+
+      // Draw Capital Badges at each member's anchor
+      for (const m of snap.members) {
+        const pos = anchors[String(m.id)];
+        if (!pos) continue;
+        const col = memberColor(m.id);
+        const vitFrac = Math.max(0, Math.min(1, (m.vitality || 0) / 100));
+        const r = Math.max(12, Math.min(16, cell * 0.45));
+
+        ctx.save();
+        // Dark medallion
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#090c13';
+        ctx.fill();
+        ctx.lineWidth = (selId === m.id) ? 3 : 2;
+        ctx.strokeStyle = col;
+        ctx.stroke();
+
+        // Vitality arc ring
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r + 2.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * vitFrac);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = vitFrac > 0.5 ? '#34d399' : (vitFrac > 0.25 ? '#fbbf24' : '#f87171');
+        ctx.stroke();
+
+        // Short persona tag
+        const lbl = memberLabel(m.id);
+        const abbr = lbl.slice(0, 3).toUpperCase();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 9px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(abbr, pos.x, pos.y);
+        ctx.restore();
       }
     }
 
-    async function getJson(path) {
-      const res = await fetch(BASE + path);
-      if (!res.ok) throw new Error(path + ' → ' + res.status);
-      return res.json();
-    }
+    // Map hover & click interactions
+    (function setupMapEvents() {
+      const canvas = document.getElementById('map-canvas');
+      const tip = document.getElementById('map-tooltip');
 
-    function renderMembers(members) {
-      const tbody = document.getElementById('members');
-      if (!members || members.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="color:#666">No survivors</td></tr>';
+      function tileAt(e) {
+        const g = state.mapGeom;
+        if (!g) return null;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const c = Math.floor((x - g.pad) / g.cell);
+        const r = Math.floor((y - g.pad) / g.cell);
+        if (r < 0 || r >= g.rows || c < 0 || c >= g.cols) return null;
+        return { r, c, owner: g.grid[r][c] };
+      }
+
+      canvas.addEventListener('mousemove', e => {
+        const hit = tileAt(e);
+        if (!hit || !state.data) { tip.style.display = 'none'; return; }
+        let html = `<div class="mono" style="color:var(--text-dim);margin-bottom:3px">Tile (${hit.r}, ${hit.c})</div>`;
+        if (hit.owner < 0) {
+          html += `<div>Unclaimed wilderness</div>`;
+        } else {
+          const m = (state.data.snapshot.members || []).find(x => x.id === hit.owner);
+          const col = memberColor(hit.owner);
+          html += `<div style="font-weight:700;color:${col}">${esc(memberLabel(hit.owner))} (#${hit.owner})</div>`;
+          if (m) {
+            html += `<div class="mono" style="margin-top:3px">Vit ${m.vitality.toFixed(1)} · Cargo ${m.cargo.toFixed(1)}</div>`;
+            html += `<div class="mono">Land ${m.land_num} · Net ${m.net_income >= 0 ? '+' : ''}${m.net_income.toFixed(1)}/r · Age ${m.age}</div>`;
+            if (m.allies && m.allies.length) {
+              html += `<div style="margin-top:3px;color:var(--trade)">Allies: ${m.allies.map(a => esc(memberLabel(a))).join(', ')}</div>`;
+            }
+          }
+        }
+        tip.innerHTML = html;
+        tip.style.display = 'block';
+        tip.style.left = Math.min(window.innerWidth - 270, e.clientX + 14) + 'px';
+        tip.style.top = Math.min(window.innerHeight - 130, e.clientY + 14) + 'px';
+      });
+
+      canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      canvas.addEventListener('click', e => {
+        const hit = tileAt(e);
+        if (hit && hit.owner >= 0) selectMember(hit.owner);
+        else if (state.selectedMemberId !== null) selectMember(state.selectedMemberId);
+      });
+    })();
+
+    // ──────────────────────────────────────────────
+    // 2. Relationship & Alliance Network Graph (SVG)
+    // ──────────────────────────────────────────────
+    function renderNetwork() {
+      const svg = document.getElementById('network-svg');
+      const members = (state.data && state.data.snapshot && state.data.snapshot.members) || [];
+      if (!members.length) {
+        svg.innerHTML = '<text x="170" y="125" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="11">No living citizens</text>';
         return;
       }
-      const sorted = members.slice().sort((a, b) => (b.vitality || 0) - (a.vitality || 0));
-      tbody.innerHTML = sorted.map(m => `
-        <tr>
-          <td>${m.id}</td>
-          <td>${m.name || '—'}</td>
-          <td class="num">${(m.vitality ?? 0).toFixed(1)}</td>
-          <td class="num">${(m.cargo ?? 0).toFixed(1)}</td>
-          <td class="num">${m.land_num ?? 0}</td>
-        </tr>
+      const W = 340, H = 250, cx = W / 2, cy = H / 2, rad = 82;
+      const pos = {};
+      members.forEach((m, i) => {
+        const a = -Math.PI / 2 + (i / members.length) * Math.PI * 2;
+        pos[m.id] = { x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad };
+      });
+
+      let parts = [];
+
+      // Collect pairwise trade & attack totals from interaction_memory
+      const ids = members.map(m => m.id);
+      const idSet = new Set(ids);
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const a = members[i], b = members[j];
+          const pa = pos[a.id], pb = pos[b.id];
+          const memA = a.interaction_memory || {};
+          const memB = b.interaction_memory || {};
+          const tradeAB = (memA.benefit_given?.[String(b.id)] || 0) + (memB.benefit_given?.[String(a.id)] || 0);
+          const fightAB = (memA.attack_made?.[String(b.id)] || 0) + (memB.attack_made?.[String(a.id)] || 0);
+          const isAlly = (a.allies || []).includes(b.id);
+
+          if (tradeAB > 0.5) {
+            const w = Math.min(5, 1.2 + Math.log1p(tradeAB) * 0.8);
+            const stroke = isAlly ? '#34d399' : 'rgba(52,211,153,0.45)';
+            const dash = isAlly ? '' : 'stroke-dasharray="4 3"';
+            parts.push(`<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${stroke}" stroke-width="${w.toFixed(1)}" ${dash} />`);
+          }
+          if (fightAB > 0.5) {
+            const w = Math.min(4.5, 1.3 + Math.log1p(fightAB) * 0.7);
+            const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2 - 12;
+            parts.push(`<path d="M ${pa.x.toFixed(1)} ${pa.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${pb.x.toFixed(1)} ${pb.y.toFixed(1)}" fill="none" stroke="#f87171" stroke-width="${w.toFixed(1)}" stroke-dasharray="5 3" />`);
+          }
+        }
+      }
+
+      // Draw nodes
+      for (const m of members) {
+        const p = pos[m.id];
+        const col = memberColor(m.id);
+        const r = Math.max(15, Math.min(23, 13 + Math.sqrt(m.land_num || 1) * 2.8));
+        const isSel = state.selectedMemberId === m.id;
+        parts.push(`<g style="cursor:pointer" onclick="selectMember(${m.id})">`);
+        parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="#0d121c" stroke="${col}" stroke-width="${isSel ? 3.5 : 2.2}" />`);
+        parts.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + 3).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="9" font-weight="700">${esc(memberLabel(m.id).slice(0, 4))}</text>`);
+        parts.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + r + 12).toFixed(1)}" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">${m.vitality.toFixed(0)}♥ ${m.land_num}L</text>`);
+        parts.push(`</g>`);
+      }
+
+      // Legend inside SVG bottom
+      parts.push(`<text x="10" y="242" fill="#34d399" font-family="monospace" font-size="9">━ Ally  ┄ Trade</text>`);
+      parts.push(`<text x="130" y="242" fill="#f87171" font-family="monospace" font-size="9">┄ Rivalry/Raid</text>`);
+      svg.innerHTML = parts.join('');
+    }
+
+    // ──────────────────────────────────────────────
+    // 3. Economy & Survival Time-Series Chart (SVG)
+    // ──────────────────────────────────────────────
+    function renderCharts() {
+      const svg = document.getElementById('chart-svg');
+      const hist = (state.data && state.data.metrics_history) || [];
+      if (hist.length < 1) {
+        svg.innerHTML = '<text x="210" y="125" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="11">Waiting for settled rounds…</text>';
+        return;
+      }
+
+      const W = 420, H = 250, ml = 34, mr = 14, mt = 22, mb = 28;
+      const pw = W - ml - mr, ph = H - mt - mb;
+      const n = hist.length;
+      const xAt = i => ml + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
+
+      let parts = [];
+
+      // Horizontal grid lines (0, 25, 50, 75, 100 vitality)
+      for (const v of [0, 25, 50, 75, 100]) {
+        const y = mt + ph - (v / 100) * ph;
+        parts.push(`<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" stroke="#1b2436" stroke-width="1"/>`);
+        parts.push(`<text x="${ml - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9">${v}</text>`);
+      }
+
+      // Shade Winter rounds
+      const bw = n > 1 ? pw / (n - 1) : 16;
+      hist.forEach((h, i) => {
+        if (seasonForRound(h.round_id).name === 'Winter') {
+          const x = Math.max(ml, xAt(i) - bw / 2);
+          const w = Math.min(W - mr - x, bw);
+          parts.push(`<rect x="${x.toFixed(1)}" y="${mt}" width="${Math.max(2, w).toFixed(1)}" height="${ph}" fill="rgba(96,165,250,0.11)" />`);
+        }
+      });
+
+      // Trade volume bars (scaled to bottom 45% of chart)
+      const maxTrade = Math.max(20, ...hist.map(h => h.trade_volume || 0));
+      hist.forEach((h, i) => {
+        const tv = h.trade_volume || 0;
+        if (tv > 0) {
+          const bh = (tv / maxTrade) * (ph * 0.42);
+          const barW = Math.max(3, Math.min(10, bw * 0.5));
+          parts.push(`<rect x="${(xAt(i) - barW / 2).toFixed(1)}" y="${(mt + ph - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="rgba(52,211,153,0.30)" rx="1" />`);
+        }
+        const cf = h.conflict_count || 0;
+        if (cf > 0) {
+          const ch = Math.min(ph * 0.4, cf * 18);
+          const barW = Math.max(3, Math.min(8, bw * 0.35));
+          parts.push(`<rect x="${(xAt(i) - barW / 2).toFixed(1)}" y="${(mt + ph - ch).toFixed(1)}" width="${barW.toFixed(1)}" height="${ch.toFixed(1)}" fill="rgba(248,113,113,0.75)" rx="1" />`);
+        }
+      });
+
+      // Avg vitality line
+      const vitPts = hist.map((h, i) => {
+        const avgV = h.population > 0 ? Math.min(100, h.total_vitality / h.population) : 0;
+        return `${xAt(i).toFixed(1)},${(mt + ph - (avgV / 100) * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#34d399" stroke-width="2.2" points="${vitPts}" />`);
+
+      // Population line (scaled against initial/max population)
+      const maxPop = Math.max(5, ...hist.map(h => h.population || 0));
+      const popPts = hist.map((h, i) => {
+        const frac = (h.population || 0) / maxPop;
+        return `${xAt(i).toFixed(1)},${(mt + ph - frac * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 3" points="${popPts}" />`);
+
+      // Gini line (scaled 0..0.5 -> 0..100%)
+      const giniPts = hist.map((h, i) => {
+        const frac = Math.min(1, (h.gini_coefficient || 0) / 0.5);
+        return `${xAt(i).toFixed(1)},${(mt + ph - frac * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#fbbf24" stroke-width="1.5" opacity="0.85" points="${giniPts}" />`);
+
+      // X-axis round labels
+      const firstR = hist[0].round_id, lastR = hist[n - 1].round_id;
+      parts.push(`<text x="${ml}" y="${H - 8}" fill="#64748b" font-family="monospace" font-size="9">R${firstR}</text>`);
+      if (n > 2) {
+        const mid = hist[Math.floor(n / 2)];
+        parts.push(`<text x="${(ml + pw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="9">R${mid.round_id}</text>`);
+      }
+      parts.push(`<text x="${W - mr}" y="${H - 8}" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9">R${lastR}</text>`);
+
+      // Top legend
+      parts.push(`<text x="${ml}" y="13" fill="#34d399" font-family="monospace" font-size="9">━ Avg Vit</text>`);
+      parts.push(`<text x="${ml + 68}" y="13" fill="#38bdf8" font-family="monospace" font-size="9">┄ Pop</text>`);
+      parts.push(`<text x="${ml + 114}" y="13" fill="#fbbf24" font-family="monospace" font-size="9">━ Gini</text>`);
+      parts.push(`<text x="${ml + 162}" y="13" fill="#34d399" opacity="0.7" font-family="monospace" font-size="9">▮ Trade</text>`);
+      parts.push(`<text x="${ml + 216}" y="13" fill="#f87171" font-family="monospace" font-size="9">▮ Conflict</text>`);
+
+      svg.innerHTML = parts.join('');
+    }
+
+    // ──────────────────────────────────────────────
+    // 4. Play-by-Play Live Chronicle
+    // ──────────────────────────────────────────────
+    function matchesChronicleFilter(ev) {
+      const f = state.chronicleFilter;
+      if (f === 'all') return true;
+      if (f === 'key') {
+        return ['attack', 'offer', 'offer_land', 'expand', 'death', 'mechanism_proposed', 'mechanism_approved', 'mechanism_rejected'].includes(ev.type);
+      }
+      if (f === 'law') return ev.type.startsWith('mechanism_');
+      if (f === 'land') return ev.type === 'expand' || ev.type === 'offer_land';
+      if (f === 'attack') return ev.type === 'attack' || ev.type === 'death';
+      return ev.type === f;
+    }
+
+    function formatEventRow(ev) {
+      if (ev.type === 'attack') {
+        const allyNote = ev.ally_defense ? `, ${ev.ally_defense} ally defended` : '';
+        const killNote = ev.killed ? ' <strong style="color:#fca5a5">FATAL!</strong>' : '';
+        return `<div class="ev-row"><span class="ev-tag attack">RAID</span><div>${badgeHtml(ev.actor_id)} raided ${badgeHtml(ev.target_id)} &mdash; <span class="neg">-${ev.damage.toFixed(1)} vit</span>, looted <span class="mono">${ev.loot.toFixed(1)}</span> cargo <span style="color:var(--text-dim)">(recoil -${ev.recoil.toFixed(1)}${allyNote})</span>${killNote}</div></div>`;
+      }
+      if (ev.type === 'offer') {
+        const bonus = ev.reciprocal
+          ? ` <span class="pos">(+${ev.trade_dividend.toFixed(1)} reciprocal dividend!)</span>`
+          : ` <span style="color:var(--text-dim)">(+${(ev.aid_bonus || 0).toFixed(1)} aid)</span>`;
+        const verb = ev.reciprocal ? 'traded with' : 'offered aid to';
+        return `<div class="ev-row"><span class="ev-tag offer">${ev.reciprocal ? 'TRADE' : 'AID'}</span><div>${badgeHtml(ev.actor_id)} ${verb} ${badgeHtml(ev.target_id)} &mdash; <span class="mono">${ev.amount.toFixed(1)}</span> cargo${bonus}</div></div>`;
+      }
+      if (ev.type === 'offer_land') {
+        return `<div class="ev-row"><span class="ev-tag offer_land">LAND</span><div>${badgeHtml(ev.actor_id)} ceded tile <span class="mono">(${ev.coord[0]},${ev.coord[1]})</span> to ${badgeHtml(ev.target_id)}</div></div>`;
+      }
+      if (ev.type === 'expand') {
+        return `<div class="ev-row"><span class="ev-tag expand">CLAIM</span><div>${badgeHtml(ev.actor_id)} claimed <span class="mono">(${ev.coord[0]},${ev.coord[1]})</span> <span style="color:var(--text-dim)">(now ${ev.new_land_num} tiles, cost ${ev.cost.toFixed(1)})</span></div></div>`;
+      }
+      if (ev.type === 'message') {
+        return `<div class="ev-row"><span class="ev-tag message">MSG</span><div>${badgeHtml(ev.from_id)} &rarr; ${badgeHtml(ev.to_id)}: <span style="color:#cbd5e1">&ldquo;${esc(ev.message)}&rdquo;</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_proposed') {
+        const err = ev.canary_error ? ' <span class="neg">(canary error)</span>' : '';
+        return `<div class="ev-row"><span class="ev-tag law">BILL</span><div>${badgeHtml(ev.proposer_id)} proposed <em>${esc(ev.description)}</em>${err}</div></div>`;
+      }
+      if (ev.type === 'mechanism_approved') {
+        return `<div class="ev-row"><span class="ev-tag law">LAW ✓</span><div>Enacted <strong>${esc(ev.description)}</strong> <span style="color:var(--text-dim)">(${esc(ev.reason)})</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_rejected') {
+        return `<div class="ev-row"><span class="ev-tag law">VETO</span><div>Rejected <em>${esc(ev.description)}</em> <span style="color:var(--text-dim)">(${esc(ev.reason)})</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_effect') {
+        const summary = (ev.changes || []).map(c => {
+          const bits = [];
+          if (Math.abs(c.vitality_delta) > 0.01) bits.push(`${c.vitality_delta > 0 ? '+' : ''}${c.vitality_delta.toFixed(1)}♥`);
+          if (Math.abs(c.cargo_delta) > 0.01) bits.push(`${c.cargo_delta > 0 ? '+' : ''}${c.cargo_delta.toFixed(1)}📦`);
+          return `${esc(memberLabel(c.member_id))} ${bits.join(' ')}`;
+        }).join(', ');
+        return `<div class="ev-row"><span class="ev-tag law">RULE</span><div><em>${esc(ev.description)}</em>: <span class="mono" style="color:var(--law)">${summary}</span></div></div>`;
+      }
+      if (ev.type === 'death') {
+        const by = ev.killer_id !== undefined ? ` slain by ${badgeHtml(ev.killer_id)}` : ` (${esc(ev.cause || 'died')})`;
+        return `<div class="ev-row"><span class="ev-tag death">DEAD</span><div>${badgeHtml(ev.member_id)} perished${by}</div></div>`;
+      }
+      return '';
+    }
+
+    function renderChronicle() {
+      const box = document.getElementById('chronicle-list');
+      const chronicle = (state.data && state.data.chronicle) || [];
+      const key = state.chronicleFilter + ':' + chronicle.map(c => c.round_id + '_' + (c.events || []).length).join(',');
+      if (key === state.lastKeys.chronicle) return;
+      state.lastKeys.chronicle = key;
+
+      if (!chronicle.length) {
+        box.innerHTML = '<div class="empty-note">Waiting for the first round to settle…</div>';
+        return;
+      }
+      const prevScroll = box.scrollTop;
+      const html = chronicle.slice(-12).reverse().map(rc => {
+        const filtered = (rc.events || []).filter(matchesChronicleFilter);
+        if (!filtered.length) return '';
+        const s = seasonForRound(rc.round_id);
+        return `
+          <div class="round-group">
+            <div class="round-group-hdr">
+              <span>Round ${rc.round_id} · ${s.icon} ${s.name}</span>
+              <span>${filtered.length} event${filtered.length === 1 ? '' : 's'}</span>
+            </div>
+            ${filtered.map(formatEventRow).join('')}
+          </div>`;
+      }).filter(Boolean).join('');
+      box.innerHTML = html || '<div class="empty-note">No matching events for this filter yet.</div>';
+      box.scrollTop = prevScroll;
+    }
+
+    // ──────────────────────────────────────────────
+    // 5. Diplomatic Comms Feed
+    // ──────────────────────────────────────────────
+    function renderComms() {
+      const box = document.getElementById('comms-list');
+      const msgs = (state.data && state.data.messages) || [];
+      document.getElementById('comms-count').textContent = `${msgs.length} message${msgs.length === 1 ? '' : 's'}`;
+      const key = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].round_id + '_' + msgs[msgs.length - 1].message : '');
+      if (key === state.lastKeys.comms) return;
+      state.lastKeys.comms = key;
+
+      if (!msgs.length) {
+        box.innerHTML = '<div class="empty-note">No diplomatic messages exchanged yet.</div>';
+        return;
+      }
+      const prevScroll = box.scrollTop;
+      box.innerHTML = msgs.slice(-25).reverse().map(m => `
+        <div class="comm-item" style="border-left-color:${memberColor(m.from_id)}">
+          <div class="comm-meta">
+            <span>${badgeHtml(m.from_id)} <span style="color:var(--text-dim)">&rarr;</span> ${badgeHtml(m.to_id)}</span>
+            <span class="mono" style="font-size:10px;color:var(--text-dim)">R${m.round_id}</span>
+          </div>
+          <div class="comm-text">&ldquo;${esc(m.message)}&rdquo;</div>
+        </div>
       `).join('');
+      box.scrollTop = prevScroll;
     }
 
-    function renderEvents(events) {
-      const box = document.getElementById('events');
-      const settled = (events || []).filter(e => e.event_type === 'round_settled').slice(-8);
-      if (settled.length === 0) {
-        box.innerHTML = '<div class="line dim">No rounds settled yet. Register agents to drive the simulation.</div>';
+    // ──────────────────────────────────────────────
+    // 6. Standing Laws & Governance
+    // ──────────────────────────────────────────────
+    function toggleLawDetails(id, el) {
+      if (el.open) state.openLawIds.add(id);
+      else state.openLawIds.delete(id);
+    }
+
+    function renderLaws() {
+      const box = document.getElementById('laws-list');
+      const mechs = (state.data && state.data.mechanisms) || [];
+      let list = mechs;
+      if (state.lawTab === 'active') list = mechs.filter(m => m.status === 'active');
+      else if (state.lawTab === 'voting') list = mechs.filter(m => ['submitted', 'canary_clean', 'canary_flagged', 'pending_vote'].includes(m.status));
+
+      const key = state.lawTab + ':' + list.map(m => `${m.mechanism_id}_${m.status}_${m.votes_yes}_${m.votes_no}`).join(',');
+      if (key === state.lastKeys.laws) return;
+      state.lastKeys.laws = key;
+
+      if (!list.length) {
+        box.innerHTML = `<div class="empty-note">No ${state.lawTab} laws yet.</div>`;
         return;
       }
-      box.innerHTML = settled.reverse().map(e => {
-        const m = e.payload && e.payload.round_metrics;
-        const pop = m ? m.population : '?';
-        const vit = m ? m.total_vitality.toFixed(0) : '?';
-        return `<div class="line">Round ${e.round_id} settled — pop ${pop}, vitality ${vit}</div>`;
+      const prevScroll = box.scrollTop;
+      box.innerHTML = list.slice().reverse().map(m => {
+        const st = m.status;
+        const stCls = st === 'active' ? 'active' : (st === 'rejected' ? 'rejected' : (st === 'superseded' ? 'superseded' : 'pending'));
+        const totalV = Math.max(1, m.vote_threshold || 1, (m.votes_yes || 0) + (m.votes_no || 0));
+        const yesW = Math.round(((m.votes_yes || 0) / totalV) * 100);
+        const noW = Math.round(((m.votes_no || 0) / totalV) * 100);
+        const cr = m.canary_report;
+        const canaryLine = cr
+          ? (cr.execution_error
+              ? `<span class="neg">Canary err</span>`
+              : `Canary: vit ${(cr.vitality_change_pct >= 0 ? '+' : '') + cr.vitality_change_pct.toFixed(1)}%, deaths ${(cr.agents_died || []).length}`)
+          : 'Canary pending';
+        const isOpen = state.openLawIds.has(m.mechanism_id) ? 'open' : '';
+
+        return `
+          <div class="law-card status-${esc(st)}">
+            <div class="law-top">
+              <div class="law-title">${esc(m.description || 'Unnamed law')}</div>
+              <span class="law-status ${stCls}">${esc(st.replace('_', ' '))}</span>
+            </div>
+            <div class="mono" style="font-size:10px;color:var(--text);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+              <span>By ${badgeHtml(m.proposer_id)} (R${m.submitted_round})</span>
+              <span>YES ${m.votes_yes} / NO ${m.votes_no} (need ${m.vote_threshold}) · ${canaryLine}</span>
+            </div>
+            <div class="vote-bar">
+              <div class="vote-yes" style="width:${yesW}%"></div>
+              <div class="vote-no" style="width:${noW}%"></div>
+            </div>
+            <details ${isOpen} ontoggle="toggleLawDetails('${esc(m.mechanism_id)}', this)">
+              <summary>Inspect Python law code</summary>
+              <pre class="code-block">${esc(m.code)}</pre>
+            </details>
+          </div>`;
       }).join('');
+      box.scrollTop = prevScroll;
+    }
+
+    // ──────────────────────────────────────────────
+    // 7. Citizen Roster & Agent Inspector
+    // ──────────────────────────────────────────────
+    function renderRoster() {
+      const tbody = document.getElementById('roster-body');
+      const snap = state.data && state.data.snapshot;
+      const dir = (state.data && state.data.member_directory) || {};
+      if (!snap) return;
+
+      const living = (snap.members || []).slice().sort((a, b) => (b.vitality + b.cargo * 0.4) - (a.vitality + a.cargo * 0.4));
+      const shape = snap.land?.shape || [12, 12];
+      const totalTiles = Math.max(1, shape[0] * shape[1]);
+
+      const rows = living.map(m => {
+        const col = memberColor(m.id);
+        const vit = m.vitality || 0;
+        const vitCol = vit > 60 ? 'var(--trade)' : (vit > 30 ? 'var(--land)' : 'var(--attack)');
+        const cargo = m.cargo || 0;
+        const cargoPct = Math.min(100, (cargo / 80) * 100);
+        const net = m.net_income ?? ((m.overall_productivity || 0) - (m.consumption || 0));
+        const acts = m.last_round_actions || {};
+        const actTags = [];
+        if (acts.expand) actTags.push(`<span class="ev-tag expand">🗺×${acts.expand}</span>`);
+        if (acts.offer) actTags.push(`<span class="ev-tag offer">🤝×${acts.offer}</span>`);
+        if (acts.offer_land) actTags.push(`<span class="ev-tag offer_land">🏞×${acts.offer_land}</span>`);
+        if (acts.attack) actTags.push(`<span class="ev-tag attack">⚔×${acts.attack}</span>`);
+        const allyHtml = (m.allies && m.allies.length)
+          ? m.allies.map(a => `<span class="ev-tag offer" style="margin-right:3px">${esc(memberLabel(a))}</span>`).join('')
+          : '<span style="color:var(--text-dim)">none</span>';
+        const isSel = state.selectedMemberId === m.id;
+        return `
+          <tr class="${isSel ? 'selected' : ''}" onclick="selectMember(${m.id})">
+            <td>
+              <span class="agent-dot" style="background:${col};margin-right:6px"></span>
+              <strong style="color:var(--white)">${esc(m.agent_name || m.name)}</strong>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)"> ${m.agent_name ? esc(m.name) + ' ' : ''}#${m.id}</span>
+            </td>
+            <td>
+              <div class="mini-bar">
+                <div class="mini-track"><div class="mini-fill" style="width:${Math.min(100, vit)}%;background:${vitCol}"></div></div>
+                <span class="mono" style="width:36px;text-align:right;color:var(--white)">${vit.toFixed(0)}</span>
+              </div>
+            </td>
+            <td>
+              <div class="mini-bar">
+                <div class="mini-track">
+                  <div class="mini-fill" style="width:${cargoPct}%;background:${cargo > 40 ? 'var(--land)' : 'var(--msg)'}"></div>
+                  <span class="spoil-tick" style="left:50%" title="Spoilage threshold (40)"></span>
+                </div>
+                <span class="mono" style="width:36px;text-align:right;color:var(--white)">${cargo.toFixed(0)}</span>
+              </div>
+            </td>
+            <td class="num">${m.land_num} <span style="color:var(--text-dim);font-size:10px">(${((m.land_num / totalTiles) * 100).toFixed(0)}%)</span></td>
+            <td class="num"><span class="pos">${(m.overall_productivity || 0).toFixed(1)}</span> / <span class="neg">${(m.consumption || 0).toFixed(1)}</span></td>
+            <td class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}${net.toFixed(1)}</td>
+            <td class="num">${m.age}</td>
+            <td>${allyHtml}</td>
+            <td>${actTags.join(' ') || '<span style="color:var(--text-dim)">idle</span>'}</td>
+          </tr>`;
+      });
+
+      // Add fallen citizens muted at bottom
+      const dead = Object.values(dir).filter(x => !x.alive);
+      for (const d of dead) {
+        rows.push(`
+          <tr class="dead" onclick="selectMember(${d.id})">
+            <td><span class="agent-dot" style="background:${memberColor(d.id)};margin-right:6px"></span>${esc(d.agent_name || d.name)} <span class="mono" style="font-size:10px">#${d.id}</span></td>
+            <td colspan="8" class="mono" style="color:var(--attack)">💀 Fallen</td>
+          </tr>`);
+      }
+
+      tbody.innerHTML = rows.join('') || '<tr><td colspan="9" class="empty-note">No citizens</td></tr>';
+    }
+
+    function renderInspector() {
+      const box = document.getElementById('agent-inspector');
+      if (state.selectedMemberId === null || !state.data) {
+        box.classList.remove('open');
+        return;
+      }
+      const id = state.selectedMemberId;
+      const dirInfo = state.data.member_directory?.[String(id)];
+      const live = (state.data.snapshot.members || []).find(m => m.id === id);
+      const lastAct = state.data.last_actions?.[String(id)];
+      const msgs = (state.data.messages || []).filter(m => m.from_id === id || m.to_id === id).slice(-6).reverse();
+
+      const im = live?.interaction_memory || {};
+      const fmtMap = (obj) => {
+        const entries = Object.entries(obj || {}).filter(([, v]) => v > 0.1);
+        if (!entries.length) return '<span style="color:var(--text-dim)">none</span>';
+        return entries.map(([k, v]) => `${esc(memberLabel(k))}: ${Number(v).toFixed(1)}`).join(', ');
+      };
+
+      box.classList.add('open');
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div>
+            <span class="agent-dot" style="background:${memberColor(id)};margin-right:6px"></span>
+            <strong style="color:var(--white);font-size:14px">${esc(memberLabel(id))}</strong>
+            <span class="mono" style="color:var(--text-dim);font-size:11px"> (${esc(dirInfo?.name || '')} #${id})</span>
+            ${dirInfo?.agent_description ? `<div style="font-size:11px;color:var(--text);margin-top:3px">${esc(dirInfo.agent_description)}</div>` : ''}
+          </div>
+          <button onclick="selectMember(${id})">Close</button>
+        </div>
+        <div class="insp-grid">
+          <div>
+            <div class="mono" style="font-size:10px;color:var(--msg);text-transform:uppercase;margin-bottom:6px">Cumulative Interaction Memory</div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:4px">
+              <div><span class="pos">Offers given:</span> ${fmtMap(im.benefit_given)}</div>
+              <div><span class="pos">Offers received:</span> ${fmtMap(im.benefit_received)}</div>
+              <div><span class="neg">Attacks made:</span> ${fmtMap(im.attack_made)}</div>
+              <div><span class="neg">Attacks suffered:</span> ${fmtMap(im.attack_received)}</div>
+            </div>
+            <div class="mono" style="font-size:10px;color:var(--msg);text-transform:uppercase;margin:12px 0 6px">Recent Messages Involving ${esc(memberLabel(id))}</div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              ${msgs.length ? msgs.map(m => `<div style="font-size:11px"><span class="mono" style="color:var(--text-dim)">[R${m.round_id}]</span> ${esc(memberLabel(m.from_id))} &rarr; ${esc(memberLabel(m.to_id))}: <em style="color:var(--white)">&ldquo;${esc(m.message)}&rdquo;</em></div>`).join('') : '<div class="mono" style="font-size:11px;color:var(--text-dim)">No messages yet</div>'}
+            </div>
+          </div>
+          <div>
+            <div class="mono" style="font-size:10px;color:var(--law);text-transform:uppercase;margin-bottom:6px">
+              Latest Submitted Action Code ${lastAct ? `(Round ${lastAct.round_id})` : ''}
+            </div>
+            ${lastAct?.error ? `<div class="mono neg" style="font-size:11px;margin-bottom:6px">Sandbox error: ${esc(lastAct.error)}</div>` : ''}
+            <pre class="code-block" style="max-height:220px;overflow-y:auto">${esc(lastAct ? lastAct.code : '# No action code submitted yet')}</pre>
+          </div>
+        </div>
+      `;
+    }
+
+    // ──────────────────────────────────────────────
+    // Smooth Countdown Ticker & Poll Loop
+    // ──────────────────────────────────────────────
+    function tickCountdown() {
+      const dl = state.deadlineSnapshot;
+      if (!dl || !state.data) return;
+      const elapsed = (Date.now() - state.lastFetchMs) / 1000;
+      const pace = dl.pace || 12;
+      const rem = dl.state === 'accepting' ? Math.max(0, dl.seconds_remaining - elapsed) : 0;
+      const pct = dl.state === 'accepting' ? Math.max(0, Math.min(100, ((pace - rem) / Math.max(1, pace)) * 100)) : 100;
+
+      document.getElementById('round-label').textContent = `Round ${state.data.world.round_id}`;
+      document.getElementById('round-progress').style.width = pct.toFixed(1) + '%';
+      document.getElementById('round-timer').textContent = state.data.world.paused
+        ? 'PAUSED'
+        : (dl.state === 'accepting' ? `${rem.toFixed(1)}s` : dl.state);
+    }
+
+    function renderAll() {
+      const d = state.data;
+      if (!d) return;
+      const w = d.world;
+      const m = d.metrics;
+      const dir = d.member_directory || {};
+      const totalEver = Object.keys(dir).length || w.member_count;
+      const fallen = Math.max(0, totalEver - w.member_count);
+
+      // Connection & Pause pill
+      const pill = document.getElementById('conn-pill');
+      const pillTxt = document.getElementById('conn-text');
+      if (w.paused) {
+        pill.className = 'pill paused'; pillTxt.textContent = 'paused';
+      } else {
+        pill.className = 'pill live'; pillTxt.textContent = 'live';
+      }
+      document.getElementById('btn-pause').textContent = w.paused ? 'Resume' : 'Pause';
+
+      // Season pill
+      const sInfo = seasonForRound(w.round_id || 1);
+      const sp = document.getElementById('season-pill');
+      sp.className = `season-pill season-${w.season || sInfo.name}`;
+      sp.textContent = `${sInfo.icon} ${w.season || sInfo.name} ${Number(w.season_multiplier || sInfo.mult).toFixed(2)}x`;
+
+      // KPIs
+      document.getElementById('k-pop').textContent = `${w.member_count} / ${totalEver}`;
+      document.getElementById('k-pop-sub').textContent = fallen ? `${fallen} fallen` : 'all thriving';
+      const avgVit = w.member_count > 0 ? (m.total_vitality / w.member_count) : 0;
+      document.getElementById('k-vit').textContent = avgVit.toFixed(1);
+      document.getElementById('k-vit-sub').textContent = `total ${Math.round(m.total_vitality)}`;
+
+      const cumTrade = (d.metrics_history || []).reduce((acc, r) => acc + (r.trade_volume || 0), 0);
+      const cumConf = (d.metrics_history || []).reduce((acc, r) => acc + (r.conflict_count || 0), 0);
+      document.getElementById('k-trade').textContent = m.trade_volume ?? 0;
+      document.getElementById('k-trade-sub').textContent = `${cumTrade} cumulative`;
+      document.getElementById('k-conf').textContent = m.conflict_count ?? 0;
+      document.getElementById('k-conf-sub').textContent = `${cumConf} cumulative`;
+      document.getElementById('k-gini').textContent = (m.gini_coefficient ?? 0).toFixed(3);
+      document.getElementById('k-laws').textContent = w.active_mechanisms_count ?? 0;
+      document.getElementById('k-laws-sub').textContent = `${w.pending_proposals_count ?? 0} pending vote`;
+
+      tickCountdown();
+      renderMap();
+      renderNetwork();
+      renderCharts();
+      renderChronicle();
+      renderComms();
+      renderLaws();
+      renderRoster();
+      renderInspector();
     }
 
     async function refresh() {
       try {
-        const [world, metrics, snapshot, deadline, events] = await Promise.all([
-          getJson('/v1/world'),
-          getJson('/v1/world/metrics'),
-          getJson('/v1/world/snapshot'),
-          getJson('/v1/world/rounds/current/deadline'),
-          getJson('/v1/world/events'),
-        ]);
-
-        document.getElementById('s-round').textContent = world.round_id;
-        document.getElementById('s-pop').textContent = world.member_count;
-        document.getElementById('s-vit').textContent = Math.round(metrics.total_vitality);
-        document.getElementById('s-gini').textContent = metrics.gini_coefficient.toFixed(3);
-        document.getElementById('s-trade').textContent = metrics.trade_volume;
-        document.getElementById('s-conflict').textContent = metrics.conflict_count;
-        document.getElementById('s-mech').textContent = world.active_mechanisms_count;
-        document.getElementById('s-deadline').textContent = deadline.state;
-
-        renderMembers(snapshot.members);
-        renderEvents(events);
-        setConn(true, 'live');
+        const res = await fetch(BASE + '/v1/world/observer?history_limit=80&chronicle_limit=25');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.data = await res.json();
+        state.deadlineSnapshot = state.data.deadline;
+        state.lastFetchMs = Date.now();
         showError(null);
+        renderAll();
       } catch (err) {
-        setConn(false, 'offline');
-        showError('Could not reach API: ' + err.message);
+        const pill = document.getElementById('conn-pill');
+        pill.className = 'pill offline';
+        document.getElementById('conn-text').textContent = 'offline';
+        showError('Could not reach Leviathan API: ' + err.message);
       }
     }
 
+    window.addEventListener('resize', () => { if (state.data) renderMap(); });
     refresh();
     setInterval(refresh, 2000);
+    setInterval(tickCountdown, 250);
   </script>
 </body>
 </html>

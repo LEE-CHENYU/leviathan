@@ -69,6 +69,10 @@ class EventLog:
                 return e
         return None
 
+    def clear(self) -> None:
+        self._mem.clear()
+        self._total_count = 0
+
     def __len__(self) -> int:
         return self._total_count
 

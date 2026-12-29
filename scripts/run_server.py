@@ -95,13 +95,23 @@ def _simulation_loop(
                 stop_event.wait(timeout=0.5)
                 continue
 
+            gen_before = getattr(round_state, "reset_generation", 0)
             kernel.begin_round()
             round_state.open_submissions(round_id=kernel.round_id, pace=pace)
 
-            # Sleep for the submission window
-            stop_event.wait(timeout=pace)
+            # Sleep for the submission window (poll every 0.25s so reset/stop reacts immediately)
+            deadline_remaining = pace
+            while deadline_remaining > 0 and not stop_event.is_set():
+                if getattr(round_state, "reset_generation", 0) != gen_before:
+                    break
+                step = min(0.25, deadline_remaining)
+                stop_event.wait(timeout=step)
+                deadline_remaining -= step
             if stop_event.is_set():
                 break
+            if getattr(round_state, "reset_generation", 0) != gen_before:
+                logger.info("World reset detected; starting fresh round")
+                continue
 
             round_state.close_submissions()
 
@@ -128,6 +138,16 @@ def _simulation_loop(
                     judge=judge,
                 )
                 mechanism_registry.mark_canary_result(matching_rec.mechanism_id, report.to_dict())
+                if hasattr(kernel._execution, "round_events"):
+                    kernel._execution.round_events.append({
+                        "type": "mechanism_proposed",
+                        "round_id": kernel.round_id,
+                        "mechanism_id": matching_rec.mechanism_id,
+                        "proposer_id": pp.member_id,
+                        "description": matching_rec.description,
+                        "canary_error": report.execution_error is not None,
+                        "vitality_change_pct": round(report.vitality_change_pct, 1),
+                    })
 
             # ── Resolve votes on all pending mechanisms ──
             living_count = len(kernel._execution.current_members)
@@ -142,8 +162,17 @@ def _simulation_loop(
                     "latency_ms": 0.0,
                     "proposal_id": rec.mechanism_id,
                 })
+                if hasattr(kernel._execution, "round_events"):
+                    kernel._execution.round_events.append({
+                        "type": "mechanism_approved" if rec.status == "approved" else "mechanism_rejected",
+                        "round_id": kernel.round_id,
+                        "mechanism_id": rec.mechanism_id,
+                        "proposer_id": rec.proposer_id,
+                        "description": rec.description,
+                        "reason": rec.judge_reason,
+                    })
 
-            # ── Execute approved mechanisms ──
+            # ── Activate newly approved mechanisms ──
             for rec in approved_recs:
                 try:
                     ctx = SandboxContext(
@@ -154,7 +183,7 @@ def _simulation_loop(
                     if sandbox_result.success:
                         mechanism_registry.activate(rec.mechanism_id, kernel.round_id)
                 except Exception:
-                    logger.exception("Failed to execute mechanism %s", rec.mechanism_id)
+                    logger.exception("Failed to validate newly approved mechanism %s", rec.mechanism_id)
 
             # Execute pending actions through SubprocessSandbox
             pending = round_state.drain_actions()
@@ -168,9 +197,45 @@ def _simulation_loop(
                         )
                         result = sandbox.execute_agent_code(pa.code, ctx)
                         if result.success:
-                            kernel.apply_intended_actions(result.intended_actions)
-                except Exception:
+                            applied = kernel.apply_intended_actions(result.intended_actions)
+                            kernel.record_submitted_action(
+                                pa.member_id, pa.code, actions=result.intended_actions
+                            )
+                        else:
+                            kernel.record_submitted_action(
+                                pa.member_id, pa.code, actions=[], error=result.error
+                            )
+                except Exception as exc:
                     logger.exception("Failed to execute action for member %d", pa.member_id)
+                    kernel.record_submitted_action(pa.member_id, pa.code, actions=[], error=str(exc))
+
+            # ── Execute all active standing laws (mechanisms) every round ──
+            for rec in mechanism_registry.get_active():
+                if not kernel._execution.current_members:
+                    break
+                try:
+                    ctx = SandboxContext(
+                        execution_engine=kernel._execution,
+                        member_index=0,
+                    )
+                    mech_res = sandbox.execute_mechanism_code(rec.code, ctx)
+                    if mech_res.success:
+                        if mech_res.member_deltas:
+                            kernel.apply_mechanism_deltas(
+                                mech_res.member_deltas,
+                                mechanism_id=rec.mechanism_id,
+                                description=rec.description,
+                            )
+                        if mech_res.intended_actions:
+                            # Allow safe non-lethal law actions (e.g. offer, message)
+                            safe_acts = [
+                                a for a in mech_res.intended_actions
+                                if a.get("action") in ("offer", "message")
+                            ]
+                            if safe_acts:
+                                kernel.apply_intended_actions(safe_acts)
+                except Exception:
+                    logger.exception("Failed to run active standing mechanism %s", rec.mechanism_id)
 
             # Store snapshot for potential rollback
             moderator.store_snapshot(kernel.get_snapshot())

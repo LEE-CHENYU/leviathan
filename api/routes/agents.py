@@ -26,6 +26,22 @@ def register_agent(body: AgentRegisterRequest, request: Request):
     )
 
 
+@router.get("")
+def list_agents(request: Request):
+    """List all registered external agents (public metadata, no API keys)."""
+    registry = request.app.state.leviathan["registry"]
+    return [
+        {
+            "agent_id": rec.agent_id,
+            "name": rec.name,
+            "description": rec.description,
+            "member_id": rec.member_id,
+            "registered_at": rec.registered_at,
+        }
+        for rec in registry.list_all()
+    ]
+
+
 @router.get("/me", response_model=AgentProfileResponse)
 def agent_profile(request: Request):
     """Return the profile of the authenticated agent."""

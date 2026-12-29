@@ -6,6 +6,7 @@ Supports I-8 (Canary Before Commit) from docs/INVARIANTS.md.
 """
 
 import copy
+import math
 import random
 import traceback
 from dataclasses import dataclass, field
@@ -187,6 +188,7 @@ class CanaryRunner:
             exec_env = {
                 "execution_engine": execution_engine,
                 "np": np,
+                "math": math,
             }
             exec(mechanism_code, exec_env)
             if "propose_modification" in exec_env:

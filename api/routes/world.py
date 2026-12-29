@@ -22,14 +22,22 @@ def get_world_info(request: Request) -> WorldInfo:
     # Compute total vitality from snapshot members
     total_vitality = sum(m.get("vitality", 0.0) for m in snapshot.members)
 
-    # Count active mechanisms and contracts from snapshot
-    active_mechanisms_count = len(snapshot.active_mechanisms)
+    # Count active mechanisms and pending proposals from mechanism_registry + snapshot
+    mechanism_registry = request.app.state.leviathan.get("mechanism_registry")
+    active_mechanisms_count = (
+        len(mechanism_registry.get_active())
+        if mechanism_registry is not None
+        else len(snapshot.active_mechanisms)
+    )
     active_contracts_count = len(snapshot.active_contracts)
 
-    # Count pending proposals from execution state
-    pending_proposals_count = 0
+    pending_proposals_count = (
+        len(mechanism_registry.get_votable()) + len(mechanism_registry.get_pending())
+        if mechanism_registry is not None
+        else 0
+    )
     execution = kernel._execution
-    if hasattr(execution, 'pending_proposals'):
+    if pending_proposals_count == 0 and hasattr(execution, 'pending_proposals'):
         pending_proposals_count = len(execution.pending_proposals)
 
     # Count available checkpoints
@@ -65,6 +73,151 @@ def get_snapshot(request: Request) -> Dict[str, Any]:
     kernel = request.app.state.leviathan["kernel"]
     snapshot = kernel.get_snapshot()
     return dataclasses.asdict(snapshot)
+
+
+@router.get("/chronicle")
+def get_chronicle(request: Request, limit: int = 30) -> List[Dict[str, Any]]:
+    """Return recent round-by-round structured interaction events."""
+    kernel = request.app.state.leviathan["kernel"]
+    return kernel.get_round_chronicles(limit=limit)
+
+
+@router.get("/messages")
+def get_messages(
+    request: Request,
+    member_id: Optional[int] = None,
+    limit: int = 60,
+) -> List[Dict[str, Any]]:
+    """Return recent diplomatic messages exchanged between agents."""
+    kernel = request.app.state.leviathan["kernel"]
+    return kernel.get_recent_messages(limit=limit, member_id=member_id)
+
+
+@router.get("/observer")
+def get_observer_state(request: Request, history_limit: int = 80, chronicle_limit: int = 25) -> Dict[str, Any]:
+    """Consolidated real-time state bundle for the live observer dashboard."""
+    from kernel.round_metrics import compute_round_metrics
+
+    state = request.app.state.leviathan
+    kernel = state["kernel"]
+    registry = state["registry"]
+    round_state = state["round_state"]
+    mechanism_registry = state["mechanism_registry"]
+    event_log = state["event_log"]
+    moderator = state["moderator"]
+
+    snapshot = kernel.get_snapshot()
+    snap_dict = dataclasses.asdict(snapshot)
+
+    # Map member_id -> registered external agent metadata
+    agent_by_member: Dict[int, Dict[str, Any]] = {}
+    agents_list: List[Dict[str, Any]] = []
+    for rec in registry.list_all():
+        info = {
+            "agent_id": rec.agent_id,
+            "member_id": rec.member_id,
+            "name": rec.name,
+            "description": rec.description,
+            "registered_at": rec.registered_at,
+        }
+        agents_list.append(info)
+        agent_by_member[rec.member_id] = info
+
+    # Enrich living snapshot members with registered persona name & description
+    for m in snap_dict["members"]:
+        ag = agent_by_member.get(m["id"])
+        if ag:
+            m["agent_name"] = ag["name"]
+            m["agent_description"] = ag["description"]
+        else:
+            m["agent_name"] = None
+            m["agent_description"] = ""
+
+    # Complete member directory (living + dead) so chronicles resolve names & colors
+    living_ids = {m["id"] for m in snap_dict["members"]}
+    member_directory: Dict[str, Dict[str, Any]] = {}
+    for m in getattr(kernel._execution, "all_members", []):
+        ag = agent_by_member.get(m.id)
+        raw_color = getattr(m, "_color", [140, 140, 180])
+        member_directory[str(m.id)] = {
+            "id": m.id,
+            "name": getattr(m, "name", f"Member {m.id}"),
+            "agent_name": ag["name"] if ag else None,
+            "agent_description": ag["description"] if ag else "",
+            "color": [int(c) for c in raw_color],
+            "alive": m.id in living_ids,
+        }
+
+    # Metrics + metrics history
+    receipt = kernel.get_round_receipt()
+    if receipt and receipt.round_metrics:
+        latest_metrics = {"round_id": receipt.round_id, **receipt.round_metrics}
+    else:
+        latest_metrics = {"round_id": snapshot.round_id, **compute_round_metrics(members=snap_dict["members"])}
+
+    metrics_history: List[Dict[str, Any]] = []
+    for ev in event_log:
+        if ev.event_type == "round_settled":
+            rm = ev.payload.get("round_metrics", {})
+            if rm:
+                metrics_history.append({"round_id": ev.round_id, **rm})
+    metrics_history = metrics_history[-history_limit:]
+
+    # Mechanisms with vote tallies & canary reports
+    living_count = len(snap_dict["members"])
+    majority = (living_count // 2) + 1 if living_count > 0 else 1
+    mechanisms: List[Dict[str, Any]] = []
+    for rec in mechanism_registry.get_all():
+        votes = rec.votes or {}
+        mechanisms.append({
+            "mechanism_id": rec.mechanism_id,
+            "proposer_id": rec.proposer_id,
+            "code": rec.code,
+            "description": rec.description,
+            "status": rec.status,
+            "submitted_round": rec.submitted_round,
+            "judged_round": rec.judged_round,
+            "judge_reason": rec.judge_reason,
+            "activated_round": rec.activated_round,
+            "canary_report": rec.canary_report,
+            "votes": {str(k): bool(v) for k, v in votes.items()},
+            "votes_yes": sum(1 for v in votes.values() if v),
+            "votes_no": sum(1 for v in votes.values() if not v),
+            "vote_threshold": majority,
+        })
+
+    season_name = snap_dict["land"].get("season", "Spring")
+    season_mult = snap_dict["land"].get("season_multiplier", 1.0)
+
+    return {
+        "world": {
+            "world_id": snapshot.world_id,
+            "round_id": snapshot.round_id,
+            "member_count": living_count,
+            "total_vitality": round(sum(m.get("vitality", 0.0) for m in snap_dict["members"]), 2),
+            "active_mechanisms_count": len(mechanism_registry.get_active()),
+            "pending_proposals_count": len(mechanism_registry.get_votable()) + len(mechanism_registry.get_pending()),
+            "paused": bool(moderator.paused),
+            "season": season_name,
+            "season_multiplier": season_mult,
+            "open_admin": not request.app.state.auth.enabled,
+        },
+        "deadline": {
+            "round_id": round_state.round_id,
+            "state": round_state.state,
+            "seconds_remaining": round(round_state.seconds_remaining(), 2),
+            "pace": float(getattr(round_state, "pace", 0.0)),
+        },
+        "metrics": latest_metrics,
+        "metrics_history": metrics_history,
+        "snapshot": snap_dict,
+        "agents": agents_list,
+        "member_directory": member_directory,
+        "chronicle": kernel.get_round_chronicles(limit=chronicle_limit),
+        "messages": kernel.get_recent_messages(limit=50),
+        "mechanisms": mechanisms,
+        "last_actions": {str(k): v for k, v in kernel.get_last_submitted_actions().items()},
+    }
 
 
 @router.get("/rounds/current", response_model=RoundInfo)

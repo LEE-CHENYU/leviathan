@@ -14,11 +14,16 @@ def colored(rgb, text):
 
 class Member():
     # 生产力
-    # prod * (land / standard)**0.5
-    _MIN_PRODUCTIVITY, _MAX_PRODUCTIVITY = 15, 20       # 生产力属性
-    _PRODUCE_ELASTICITY = 0.5                           # 生产力弹性，生产力随土地增长而增加的幂
+    # prod * (land / standard)**0.42
+    _MIN_PRODUCTIVITY, _MAX_PRODUCTIVITY = 15, 19       # 生产力属性 (at 4 tiles: 15-19/round; at 1 tile: 8.4-10.6/round)
+    _PRODUCE_ELASTICITY = 0.42                          # 生产力弹性，生产力随土地增长而增加的幂
     _STD_LAND = 4                                       # 土地标准，在这个土地时，每轮的产量等于productivity
     _MAX_VITALITY = 100
+    _MAX_RECOVERY_PER_ROUND = 12.0                      # 每轮用食物恢复生命上限（战斗创伤会持续数轮）
+    _GRANARY_SAFE_CARGO = 40.0                          # 免腐败粮仓容量
+    _CARGO_SPOILAGE_RATE = 0.15                         # 超出粮仓容量的每轮腐败率
+    _LAND_UPKEEP_FREE_TILES = 3                         # 免维护土地数
+    _LAND_UPKEEP_PER_TILE = 0.72                        # 超出后每块领地的管理/维护成本（防止无脑扩张）
 
     # 决策
     _CARGO_SCALE = 0.02                                 # 在计算决策函数时，cargo的缩放量
@@ -26,22 +31,22 @@ class Member():
     _MAX_NEIGHBOR = 4                                   # 邻居数量最大值
     _DECISION_BACKEND = "gpt3.5"                        # 决策函数的后端(inner product, geminim, gpt3.5)
 
-    # 初始值
-    _INIT_MIN_VIT, _INIT_MAX_VIT = 10, 90             # 初始血量
-    _INIT_MIN_CARGO, _INIT_MAX_CARGO = 0, 100         # 初始食物存储
-    _INIT_MIN_AGE, _INIT_MAX_AGE = 10, 99           # 初始年龄
+    # 初始值 (young/prime founders with meaningful variation but no Round-1 instant death)
+    _INIT_MIN_VIT, _INIT_MAX_VIT = 55, 85             # 初始血量
+    _INIT_MIN_CARGO, _INIT_MAX_CARGO = 28, 60         # 初始食物存储
+    _INIT_MIN_AGE, _INIT_MAX_AGE = 12, 30             # 初始年龄
     _CHILD_VITALITY = 50                                # 出生时血量
 
-    # 消耗相关计算参数
-    _CONSUMPTION_BASE = 15                              # 基础消耗量
-    _MAX_AGE = _INIT_MAX_AGE                            # 理论年龄最大值（消耗值等于最大生命值的年龄）
-    _COMSUMPTION_CLIMBING_AGE = int(0.5 * _MAX_AGE)     # 消耗量开始显著增长的年龄
+    # 消耗相关计算参数 (base 12 requires ~3 tiles to break even; aging ramps from 62 to 125)
+    _CONSUMPTION_BASE = 12                              # 基础消耗量
+    _MAX_AGE = 125                                      # 理论年龄最大值（消耗值等于最大生命值的年龄）
+    _COMSUMPTION_CLIMBING_AGE = int(0.5 * _MAX_AGE)     # 消耗量开始显著增长的年龄 (62)
     __AGING_EXPOENT = np.log(_MAX_VITALITY - _CONSUMPTION_BASE) / (_MAX_AGE - _COMSUMPTION_CLIMBING_AGE)
 
     # 行动量表
-    _MIN_STRENGTH, _MAX_STRENGTH = 0.1, 0.3             # 攻击力占当前血量之比
-    _MIN_STEAL, _MAX_STEAL = 0.1, 0.3                   # 偷盗值占当前血量之比
-    _MIN_OFFER_PERCENTAGE, _MAX_OFFER_PERCENTAGE = 0.1, 0.3                   # 给予值占当前仓库之比
+    _MIN_STRENGTH, _MAX_STRENGTH = 0.12, 0.24           # 攻击力占当前血量之比
+    _MIN_STEAL, _MAX_STEAL = 0.12, 0.26                 # 偷盗值占当前血量之比
+    _MIN_OFFER_PERCENTAGE, _MAX_OFFER_PERCENTAGE = 0.12, 0.22  # 给予值占当前仓库之比
     _MIN_OFFER = 5                                      # 给予最小值
 
     # 生育
@@ -207,11 +212,14 @@ class Member():
 
     @property
     def consumption(self) -> float:
-        """每轮消耗量"""
-        amount = (Member._CONSUMPTION_BASE 
+        """每轮消耗量 (base upkeep + territory governance overhead + aging)"""
+        land_upkeep = Member._LAND_UPKEEP_PER_TILE * max(0, int(self.land_num) - Member._LAND_UPKEEP_FREE_TILES)
+        amount = (
+            Member._CONSUMPTION_BASE
+            + land_upkeep
             + np.exp(Member.__AGING_EXPOENT * (self.age - Member._COMSUMPTION_CLIMBING_AGE))
         )
-        return amount 
+        return float(amount)
     
     @property
     def overall_productivity(self) -> float:
@@ -268,27 +276,46 @@ class Member():
         self.owned_land.remove(land_location)
         self.land_num -= 1
     
-    def produce(self) -> float:
+    def produce(self, season_multiplier: float = 1.0) -> float:
         """生产，将收获装入cargo"""
-        self.cargo += self.overall_productivity
+        yield_amount = float(self.overall_productivity) * float(season_multiplier)
+        self.cargo += yield_amount
+        return yield_amount
 
-        return self.overall_productivity
+    def spoil_surplus(self) -> float:
+        """Perishable surplus food above granary capacity decays gently each round."""
+        excess = float(self.cargo) - Member._GRANARY_SAFE_CARGO
+        if excess <= 0:
+            return 0.0
+        lost = excess * Member._CARGO_SPOILAGE_RATE
+        self.cargo = max(Member._GRANARY_SAFE_CARGO, float(self.cargo) - lost)
+        return lost
 
     def consume(self) -> float:
-        """消耗vitality"""
-        consumption = self.consumption
-        if self.vitality > consumption:
-            self.vitality -= self.consumption
-        else:
-            consumption = self.vitality
-            self.vitality = 0
-        return consumption
+        """Cover round upkeep from cargo first; any shortfall drains vitality."""
+        needed = float(self.consumption)
+        eaten = min(float(self.cargo), needed)
+        self.cargo = max(0.0, float(self.cargo) - eaten)
+        shortfall = needed - eaten
+        if shortfall > 0:
+            if self.vitality > shortfall:
+                self.vitality -= shortfall
+            else:
+                consumed_total = eaten + self.vitality
+                self.vitality = 0
+                return consumed_total
+        return needed
 
     def recover(self) -> None:
-        """使用cargo恢复vitality"""
-        amount = np.min([self.cargo, Member._MAX_VITALITY - self.vitality])
-        self.vitality += amount
-        self.cargo -= amount
+        """使用cargo恢复vitality (up to _MAX_RECOVERY_PER_ROUND per round)"""
+        amount = min(
+            float(self.cargo),
+            float(Member._MAX_VITALITY - self.vitality),
+            float(Member._MAX_RECOVERY_PER_ROUND),
+        )
+        if amount > 0:
+            self.vitality += amount
+            self.cargo -= amount
 
 # ================================== 保存 =======================================
     def save_to_row(self):

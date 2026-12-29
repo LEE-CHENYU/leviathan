@@ -109,6 +109,8 @@ class Island():
             "benefit_land": {},
         }
         self._expand_counts = {}  # Track expand actions per member per round
+        self.round_events = []       # Structured events for the current round
+        self.last_round_events = []  # Snapshot of the previous round's events
         self.record_born = []
         self.record_death = []
 
@@ -465,6 +467,9 @@ class Island():
         self.record_total_consumption.append(0)
         self.record_total_production.append(0)
 
+        self.last_round_events = list(getattr(self, "round_events", []))
+        self.round_events = []
+
         self.record_born = []
         self.record_death = []
         
@@ -642,52 +647,135 @@ class Island():
         # log
         self._logger.info(f"{member.name}死了.")
 
+    @property
+    def season(self) -> str:
+        """Current season name ('Spring', 'Summer', 'Autumn', or 'Winter')."""
+        return self.current_season()[0]
+
+    @property
+    def season_multiplier(self) -> float:
+        """Current seasonal harvest multiplier."""
+        return self.current_season()[1]
+
+    def current_season(self) -> Tuple[str, float]:
+        """Deterministic 12-round seasonal cycle affecting agricultural harvest."""
+        phase = ((max(1, int(self.current_round)) - 1) % 12)
+        if phase < 3:
+            return ("Spring", 1.05)
+        if phase < 6:
+            return ("Summer", 1.20)
+        if phase < 9:
+            return ("Autumn", 1.00)
+        return ("Winter", 0.72)
+
     def produce(self) -> None:
         """
         生产  
 
-        1. 根据生产力和土地，增加食物存储
+        1. 根据生产力和土地与季节，增加食物存储
         """
+        _, mult = self.current_season()
         for member in self.current_members:
-            self.record_total_production[-1] += member.produce()
+            self.record_total_production[-1] += member.produce(season_multiplier=mult)
+
+    def _count_mutual_allies(self, target: Member, exclude_id: int) -> List[int]:
+        """Return IDs of living bilateral trade allies of target (earned via real in-game offers)."""
+        allies: List[int] = []
+        t_mem = getattr(target, "interaction_memory", {}) or {}
+        t_given = t_mem.get("benefit_given", {})
+        t_recv = t_mem.get("benefit_received", {})
+        # Also include current-round offers not yet stamped into interaction_memory
+        cur_benefit = self.record_action_dict.get("benefit", {})
+        for other in self.current_members:
+            if other.id in (target.id, exclude_id):
+                continue
+            given = float(t_given.get(other.id, 0.0)) + float(cur_benefit.get((target.id, other.id), 0.0))
+            recv = float(t_recv.get(other.id, 0.0)) + float(cur_benefit.get((other.id, target.id), 0.0))
+            if given >= 2.5 and recv >= 2.5:
+                allies.append(other.id)
+        return allies
 
     def _attack(
         self, 
         member_1: Member, 
         member_2: Member
     ) -> None:
+        if member_1 is member_2 or member_1.id == member_2.id:
+            return
+        if member_2.vitality <= 0 or member_2 not in self.current_members:
+            return
+        if member_1.vitality <= 0 or member_1 not in self.current_members:
+            return
+
         if 'victim' not in self.relationship_dict:
             self.relationship_dict['victim'] = np.full(
-                (self.init_member_num, self.init_member_num), np.nan
+                (self.current_member_num, self.current_member_num), np.nan
             )
-        # 计算攻击、偷盗值
-        strength_1 = member_1.strength
-        steal_1 = member_1.steal
 
-        if steal_1 > member_2.cargo:
-            steal_1 = member_2.cargo
+        # Compute base damage & raid loot
+        strength_1 = float(member_1.strength)
+        steal_1 = min(float(member_1.steal), float(member_2.cargo))
 
-        # 结算攻击、偷盗
-        member_2.vitality -= strength_1
-        member_2.cargo -= steal_1
+        # Bilateral trade allies provide realistic mutual-defense deterrence
+        allies = self._count_mutual_allies(member_2, exclude_id=member_1.id)
+        ally_count = min(2, len(allies))
+        ally_mitigation = 0.12 * ally_count  # up to 24% damage reduction
+        damage = strength_1 * (1.0 - ally_mitigation)
+
+        # Combat recoil / defender counter-resistance (war is costly against healthy or allied foes)
+        recoil = (
+            2.0
+            + float(self._rng.uniform(0.06, 0.14)) * float(member_2.vitality)
+            + 2.0 * ally_count
+        )
+
+        # Apply combat effects: loot transfers to attacker minus 15% raid spoilage
+        member_2.vitality -= damage
+        member_2.cargo = max(0.0, float(member_2.cargo) - steal_1)
+        loot_gained = steal_1 * 0.85
+        member_1.cargo += loot_gained
+        member_1.vitality = max(1.0, float(member_1.vitality) - recoil)
 
         # 修改关系矩阵
-        self.relationship_modify("victim", member_2, member_1, strength_1 + steal_1)
+        self.relationship_modify("victim", member_2, member_1, damage + steal_1)
 
         # 记录动作
         self._record_actions(
             "attack",
             member_1,
             member_2,
-            strength_1 + steal_1,
+            damage + steal_1,
         )
 
+        killed = member_2.autopsy()
+        if hasattr(self, "round_events"):
+            self.round_events.append({
+                "type": "attack",
+                "round_id": self.current_round,
+                "actor_id": member_1.id,
+                "target_id": member_2.id,
+                "damage": round(damage, 2),
+                "loot": round(loot_gained, 2),
+                "recoil": round(recoil, 2),
+                "ally_defense": ally_count,
+                "killed": killed,
+            })
+
         # 结算死亡
-        if member_2.autopsy():
+        if killed:
+            if hasattr(self, "round_events"):
+                self.round_events.append({
+                    "type": "death",
+                    "round_id": self.current_round,
+                    "member_id": member_2.id,
+                    "name": member_2.name,
+                    "cause": "combat",
+                    "killer_id": member_1.id,
+                })
             # 结算死亡
             self.declare_dead(member_2)
-            # member_1 立即获得扩张机会一次
-            self._expand(member_1)
+            # member_1 立即获得扩张机会一次 (free conquest bonus)
+            self._expand(member_1, free=True)
 
         # 若攻击目标的颜色和自身相同，攻击者恢复颜色（退出组织）
         if np.allclose(member_1._current_color, member_2._current_color):
@@ -708,17 +796,42 @@ class Island():
         member_2: Member
     ) -> None:
         """
-        member_1 给予 member_2
-        若member_1能给予的数量<1，不会给予
+        member_1 给予 member_2 (positive-sum aid + comparative-advantage dividend for reciprocal trade partners)
         """
-        amount = member_1.offer
+        if member_1 is member_2 or member_1.id == member_2.id:
+            return
+        if member_1 not in self.current_members or member_2 not in self.current_members:
+            return
 
-        if amount < 1:
+        # Preserve a tiny survival reserve so helping others doesn't auto-starve the giver to 0
+        available = max(0.0, float(member_1.cargo) - 4.0)
+        amount = min(float(member_1.offer), available)
+
+        if amount < 1.0:
             return 
 
-        # 结算给予
-        member_2.cargo += amount
+        # Check whether member_2 has genuinely offered to member_1 in-game (earned reciprocity)
+        m1_mem = getattr(member_1, "interaction_memory", {}) or {}
+        prev_from_2 = float(m1_mem.get("benefit_received", {}).get(member_2.id, 0.0))
+        cur_from_2 = float(self.record_action_dict.get("benefit", {}).get((member_2.id, member_1.id), 0.0))
+        reciprocal = (
+            (prev_from_2 + cur_from_2) >= 2.0
+            or member_2.id in getattr(member_1, "last_round_offers_received", {})
+        )
+
+        # Base transfer + 10% sharing efficiency
+        aid_bonus = 0.10 * amount
         member_1.cargo -= amount
+        member_2.cargo += amount + aid_bonus
+
+        # Comparative-advantage trade dividend when cooperation is bilateral
+        trade_dividend = 0.0
+        if reciprocal:
+            trade_dividend = min(4.0, 0.20 * amount)
+            member_1.cargo += trade_dividend
+            member_2.cargo += trade_dividend
+            member_1.vitality = min(float(Member._MAX_VITALITY), float(member_1.vitality) + 1.5)
+            member_2.vitality = min(float(Member._MAX_VITALITY), float(member_2.vitality) + 1.5)
 
         # 修改关系矩阵
         self.relationship_modify("benefit", member_2, member_1, amount)
@@ -732,6 +845,17 @@ class Island():
                 amount,
                 None
             )
+            if hasattr(self, "round_events"):
+                self.round_events.append({
+                    "type": "offer",
+                    "round_id": self.current_round,
+                    "actor_id": member_1.id,
+                    "target_id": member_2.id,
+                    "amount": round(amount, 2),
+                    "aid_bonus": round(aid_bonus, 2),
+                    "trade_dividend": round(trade_dividend, 2),
+                    "reciprocal": reciprocal,
+                })
 
         # 被给予者被染色
         member_2._current_color = member_1._current_color
@@ -762,17 +886,42 @@ class Island():
     def _expand(
         self,
         member: Member,
+        free: bool = False,
     ):
         """
-        扩张
+        扩张 (lazily refreshes adjacent empty tiles; costs cargo to colonize new territory)
         """
+        if member not in self.current_members or member.land_num <= 0:
+            return
+        expand_cost = 0.0 if free else (5.0 + 0.5 * float(member.land_num))
+        if not free and float(member.cargo) < expand_cost:
+            return
         self._maintain_neighbor_list(member)
+        if len(member.current_empty_loc_list) == 0:
+            self._get_neighbors(member, backend="inner product")
+            self._maintain_neighbor_list(member)
         if len(member.current_empty_loc_list) > 0:
-            self._acquire_land(member, member.current_empty_loc_list[0])
+            loc = member.current_empty_loc_list[0]
+            if expand_cost > 0:
+                member.cargo = max(0.0, float(member.cargo) - expand_cost)
+            self._acquire_land(member, loc)
+            # Remove newly claimed tile from list
+            member.current_empty_loc_list = [
+                c for c in member.current_empty_loc_list if c != loc
+            ]
             # Track expand count for action summary stamping
             if not hasattr(self, "_expand_counts"):
                 self._expand_counts = {}
             self._expand_counts[member.id] = self._expand_counts.get(member.id, 0) + 1
+            if hasattr(self, "round_events"):
+                self.round_events.append({
+                    "type": "expand",
+                    "round_id": self.current_round,
+                    "actor_id": member.id,
+                    "coord": [int(loc[0]), int(loc[1])],
+                    "cost": round(expand_cost, 2),
+                    "new_land_num": int(member.land_num),
+                })
 
     def colonize(
         self,
@@ -790,21 +939,30 @@ class Island():
         消费
 
             1. 计算消耗量。消耗量会随着年龄逐步提升 
-            2. 从血量中扣除消耗量，若血量小于零则记为死亡
-            3. 从仓库中吃食物回满血
+            2. 优先从仓库食物扣除消耗量，不足部分扣除血量，若血量小于零则记为死亡
+            3. 从剩余仓库中吃食物恢复血量
             4. 若有死亡案例，更新集体列表，更新编号，更新关系矩阵
         """
-        for member in self.current_members:
+        for member in list(self.current_members):
             consumption = member.consume()
 
             # 记录
             self.record_total_consumption[-1] += consumption
 
             if member.autopsy():
+                if hasattr(self, "round_events"):
+                    self.round_events.append({
+                        "type": "death",
+                        "round_id": self.current_round,
+                        "member_id": member.id,
+                        "name": member.name,
+                        "cause": "old_age" if member.age >= 85 else "starvation",
+                    })
                 self.declare_dead(member)
 
         for member in self.current_members:
             member.recover()
+            member.spoil_surplus()
 
     def _offer_land(
         self, 
@@ -817,12 +975,15 @@ class Island():
         选出离自己最远的，离对方最近的land。  
         在提供"理想"位置时，会自动在给予者的土地中选出离assigned_pos最近的土地。
         """
-        
-        # 选出离自己最远的，离对方最近的land
+        if member_1 is member_2 or member_1.id == member_2.id:
+            return
+        # Protect giver's last tile unless explicit assigned_pos (e.g., reproduction heritage)
+        if assigned_pos is None and member_1.land_num <= 1:
+            return
         if member_1.land_num == 0:
             raise RuntimeError("给予土地的人应该拥有至少一块土地")
-        if member_1.land_num == 0 and assigned_pos is None:
-            raise RuntimeError("在没有指定位置的情况下，接受土地的人应该拥有至少一块土地")
+        if member_2.land_num == 0 and assigned_pos is None:
+            return
 
         pos_1 = member_1.center_of_land(self.land)
         if assigned_pos is None:
@@ -854,6 +1015,14 @@ class Island():
             1,
             None
         )
+        if hasattr(self, "round_events"):
+            self.round_events.append({
+                "type": "offer_land",
+                "round_id": self.current_round,
+                "actor_id": member_1.id,
+                "target_id": member_2.id,
+                "coord": [int(pos[0]), int(pos[1])],
+            })
             
         # 被给予者被染色
         member_2._current_color = member_1._current_color

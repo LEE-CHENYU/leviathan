@@ -53,8 +53,41 @@ class SubprocessSandbox:
         engine = context.execution_engine
         members = []
         for m in engine.current_members:
-            members.append({"id": m.id, "vitality": float(m.vitality), "cargo": float(m.cargo), "land_num": int(m.land_num)})
-        return {"members": members, "land": {"shape": list(engine.land.shape)}}
+            im_raw = getattr(m, "interaction_memory", {}) or {}
+            im_clean = {
+                k: {str(k2): round(float(v2), 2) for k2, v2 in v.items() if float(v2) > 0.01}
+                for k, v in im_raw.items()
+            }
+            members.append({
+                "id": m.id,
+                "name": getattr(m, "name", ""),
+                "vitality": float(m.vitality),
+                "cargo": float(m.cargo),
+                "land_num": int(m.land_num),
+                "age": int(getattr(m, "age", 0)),
+                "productivity": float(getattr(m, "productivity", 0.0)),
+                "consumption": float(getattr(m, "consumption", 0.0)),
+                "overall_productivity": float(getattr(m, "overall_productivity", 0.0)),
+                "last_round_actions": dict(getattr(m, "last_round_actions", {"expand": 0, "attack": 0, "offer": 0, "offer_land": 0})),
+                "last_round_attacks_made": {str(k): float(v) for k, v in (getattr(m, "last_round_attacks_made", {}) or {}).items()},
+                "last_round_attacks_received": {str(k): float(v) for k, v in (getattr(m, "last_round_attacks_received", {}) or {}).items()},
+                "last_round_offers_made": {str(k): float(v) for k, v in (getattr(m, "last_round_offers_made", {}) or {}).items()},
+                "last_round_offers_received": {str(k): float(v) for k, v in (getattr(m, "last_round_offers_received", {}) or {}).items()},
+                "interaction_memory": im_clean,
+            })
+        msgs_raw = getattr(engine, "messages", {}) or {}
+        msgs = {str(k): list(v)[-10:] for k, v in msgs_raw.items()}
+        season_name, season_mult = (
+            engine.current_season() if hasattr(engine, "current_season") else ("Spring", 1.0)
+        )
+        return {
+            "round_id": int(getattr(engine, "current_round", 0)),
+            "season": season_name,
+            "season_multiplier": season_mult,
+            "members": members,
+            "land": {"shape": list(engine.land.shape)},
+            "messages": msgs,
+        }
 
     def _run_in_subprocess(self, code: str, state: dict, member_index: int, entry_point: str) -> SandboxResult:
         wrapper = self._build_wrapper(code, state, member_index, entry_point)
@@ -84,28 +117,34 @@ class SubprocessSandbox:
         if output.get("error"):
             return SandboxResult(success=False, error=output["error"], traceback_str=output.get("traceback"))
 
-        return SandboxResult(success=True, intended_actions=output.get("actions", []))
+        return SandboxResult(
+            success=True,
+            intended_actions=output.get("actions", []),
+            member_deltas=output.get("member_deltas", []),
+        )
 
     def _build_wrapper(self, code: str, state: dict, member_index: int, entry_point: str) -> str:
         state_json = json.dumps(state)
-        repo_root = str(_ENGINE_PROXY_PATH.parent.parent)
+        kernel_dir = str(_ENGINE_PROXY_PATH.parent)
 
         lines = [
             "import json",
+            "import math",
             "import sys",
             "import traceback",
             "",
-            f"sys.path.insert(0, {repr(repo_root)})",
-            "from kernel.engine_proxy import EngineProxy",
+            f"sys.path.insert(0, {repr(kernel_dir)})",
+            "from engine_proxy import EngineProxy",
             "",
             f"_AGENT_CODE = {repr(code)}",
             f"_STATE = json.loads({repr(state_json)})",
             "",
             "def main():",
             "    proxy = EngineProxy(_STATE)",
+            "    before = {m.id: (float(m.vitality), float(m.cargo), float(m.productivity)) for m in proxy.current_members}",
             "    try:",
             "        compiled = compile(_AGENT_CODE, '<agent>', 'exec')",
-            "        ns = {}",
+            "        ns = {'math': math}",
             "        import builtins as _builtins",
             "        _BLOCKED = frozenset({'open', 'exec', 'eval', '__import__', 'compile',",
             "                    'globals', 'locals', 'breakpoint', 'exit', 'quit',",
@@ -138,7 +177,21 @@ class SubprocessSandbox:
             "    except Exception as e:",
             "        print(json.dumps({'error': f'{type(e).__name__}: {e}', 'traceback': traceback.format_exc()}))",
             "        return",
-            "    print(json.dumps({'actions': proxy.actions}))",
+            "    deltas = []",
+        ])
+        if entry_point == "propose_modification":
+            lines.extend([
+                "    for m in proxy.current_members:",
+                "        if m.id in before:",
+                "            bv, bc, bp = before[m.id]",
+                "            dv = float(m.vitality) - bv",
+                "            dc = float(m.cargo) - bc",
+                "            dp = float(m.productivity) - bp",
+                "            if abs(dv) > 1e-6 or abs(dc) > 1e-6 or abs(dp) > 1e-6:",
+                "                deltas.append({'member_id': m.id, 'vitality_delta': dv, 'cargo_delta': dc, 'productivity_delta': dp})",
+            ])
+        lines.extend([
+            "    print(json.dumps({'actions': proxy.actions, 'member_deltas': deltas}))",
             "",
             "main()",
         ])

@@ -105,12 +105,26 @@ class MechanismRegistry:
             rec.judge_reason = reason
             self._persist(rec)
 
-    def activate(self, mechanism_id: str, round_id: int) -> None:
+    def activate(self, mechanism_id: str, round_id: int, max_active: int = 6) -> None:
         with self._lock:
             rec = self._records[mechanism_id]
             rec.status = "active"
             rec.activated_round = round_id
             self._persist(rec)
+            # Keep active law count bounded so rules don't accumulate unboundedly
+            active = sorted(
+                [r for r in self._records.values() if r.status == "active"],
+                key=lambda r: (r.activated_round or 0, r.submitted_round),
+            )
+            while len(active) > max_active:
+                oldest = active.pop(0)
+                oldest.status = "superseded"
+                self._persist(oldest)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._records.clear()
+            self._agent_round_submissions.clear()
 
     def get_active(self) -> List[MechanismRecord]:
         with self._lock:

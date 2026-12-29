@@ -33,19 +33,32 @@ class RoundState:
         self._lock = threading.Lock()
         self.state: str = "settled"
         self.round_id: int = 0
+        self.pace: float = 0.0
         self.deadline: Optional[datetime] = None
         self._pending: List[PendingAction] = []
         self._pending_proposals: List[PendingProposal] = []
         self._seen_keys: Dict[str, bool] = {}
+        self.reset_generation: int = 0
 
     def open_submissions(self, round_id: int, pace: float) -> None:
         with self._lock:
             self.state = "accepting"
             self.round_id = round_id
+            self.pace = float(pace)
             self.deadline = datetime.now(timezone.utc) + timedelta(seconds=pace)
             self._pending = []
             self._pending_proposals = []
             self._seen_keys = {}
+
+    def reset(self) -> None:
+        with self._lock:
+            self.state = "settled"
+            self.round_id = 0
+            self.deadline = None
+            self._pending = []
+            self._pending_proposals = []
+            self._seen_keys = {}
+            self.reset_generation += 1
 
     def submit_action(self, action: PendingAction) -> bool:
         with self._lock:

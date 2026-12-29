@@ -57,3 +57,18 @@ class AgentRegistry:
 
     def get_by_agent_id(self, agent_id: int) -> Optional[AgentRecord]:
         return self._records.get(agent_id)
+
+    def get_by_member_id(self, member_id: int) -> Optional[AgentRecord]:
+        for rec in self._records.values():
+            if rec.member_id == member_id:
+                return rec
+        return None
+
+    def list_all(self):
+        return list(self._records.values())
+
+    def clear(self) -> None:
+        self._records.clear()
+        self._by_key.clear()
+        self._assigned_members.clear()
+        self._next_id = 1
