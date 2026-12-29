@@ -75,7 +75,9 @@ class WorldKernel:
         # Recent structured diplomatic messages & round chronicles for observability
         self._recent_messages: List[Dict] = []
         self._round_chronicles: Dict[int, List[Dict]] = {}
+        self._round_snapshots: Dict[int, Dict] = {}
         self._last_submitted_actions: Dict[int, Dict] = {}
+        self._store_round_snapshot(self.get_snapshot())
 
     # ── Properties ────────────────────────────────
 
@@ -112,6 +114,15 @@ class WorldKernel:
                     if hasattr(self._execution, "_count_mutual_allies")
                     else []
                 )
+                cd = int(getattr(self._execution, "_REPRODUCE_COOLDOWN", 8))
+                cur_r = int(getattr(self._execution, "current_round", 0))
+                can_repro = bool(
+                    getattr(m, "is_qualified_to_reproduce", False)
+                    and float(m.vitality) >= 45.0
+                    and float(m.cargo) >= 15.0
+                    and (float(m.vitality) + float(m.cargo)) >= float(getattr(self._execution, "_REPRODUCE_REQUIREMENT", 80))
+                    and (cur_r - int(getattr(m, "last_reproduce_round", -100))) >= cd
+                )
 
                 member_dict = {
                     "id": m.id,
@@ -128,6 +139,10 @@ class WorldKernel:
                     "color": color_rgb,
                     "owned_land": owned_land,
                     "allies": allies,
+                    "parent_ids": list(getattr(m, "parent_ids", [])),
+                    "children_ids": list(getattr(m, "children_ids", [])),
+                    "generation": int(getattr(m, "generation", 0)),
+                    "can_reproduce": can_repro,
                 }
                 # Action summary from previous round
                 if hasattr(m, "last_round_actions"):
@@ -388,6 +403,64 @@ class WorldKernel:
                 msgs = [m for m in msgs if m["to_id"] == member_id or m["from_id"] == member_id]
             return list(msgs[-limit:])
 
+    @staticmethod
+    def _compact_round_snapshot(snapshot: WorldSnapshot) -> Dict:
+        """Build a compact, copy-safe per-round map snapshot for history scrubbing."""
+        owner_grid = snapshot.land.get("owner_grid", [])
+        return {
+            "round_id": int(snapshot.round_id),
+            "owner_grid": [list(row) for row in owner_grid],
+            "season": snapshot.land.get("season", "Spring"),
+            "season_multiplier": float(snapshot.land.get("season_multiplier", 1.0)),
+            "members": [
+                {
+                    "id": int(m["id"]),
+                    "vitality": round(float(m.get("vitality", 0.0)), 2),
+                    "cargo": round(float(m.get("cargo", 0.0)), 2),
+                    "land_num": int(m.get("land_num", 0)),
+                    "net_income": round(float(m.get("net_income", 0.0)), 2),
+                    "age": int(m.get("age", 0)),
+                    "allies": [int(a) for a in m.get("allies", [])],
+                }
+                for m in snapshot.members
+            ],
+        }
+
+    @staticmethod
+    def _clone_round_snapshot(snap: Dict) -> Dict:
+        return {
+            "round_id": snap["round_id"],
+            "owner_grid": [list(row) for row in snap["owner_grid"]],
+            "season": snap["season"],
+            "season_multiplier": snap["season_multiplier"],
+            "members": [dict(m, allies=list(m["allies"])) for m in snap["members"]],
+        }
+
+    def _store_round_snapshot(self, snapshot: WorldSnapshot) -> None:
+        """Retain a compact map snapshot for the given round (bounded window)."""
+        self._round_snapshots[int(snapshot.round_id)] = self._compact_round_snapshot(snapshot)
+        # Keep up to 101 entries (matching 100 settled rounds + initial round 0)
+        while len(self._round_snapshots) > 101:
+            oldest = sorted(self._round_snapshots.keys())[0]
+            self._round_snapshots.pop(oldest, None)
+
+    def get_round_snapshot(self, round_id: int) -> Optional[Dict]:
+        with self._lock:
+            snap = self._round_snapshots.get(round_id)
+            return self._clone_round_snapshot(snap) if snap is not None else None
+
+    def get_round_snapshots(
+        self,
+        round_ids: Optional[List[int]] = None,
+        limit: int = 30,
+    ) -> Dict[int, Dict]:
+        with self._lock:
+            if round_ids is None:
+                keys = sorted(self._round_snapshots.keys())[-limit:]
+            else:
+                keys = [r for r in round_ids if r in self._round_snapshots]
+            return {r: self._clone_round_snapshot(self._round_snapshots[r]) for r in keys}
+
     def get_round_chronicles(self, limit: int = 30) -> List[Dict]:
         with self._lock:
             rounds = sorted(self._round_chronicles.keys())[-limit:]
@@ -426,7 +499,9 @@ class WorldKernel:
             self._round_action_budget = {}
             self._recent_messages = []
             self._round_chronicles = {}
+            self._round_snapshots = {}
             self._last_submitted_actions = {}
+            self._store_round_snapshot(self.get_snapshot())
             return {
                 "world_id": self._world_id,
                 "seed": new_seed,
@@ -523,6 +598,24 @@ class WorldKernel:
                         results.append({"action": action_type, "applied": True})
                     else:
                         results.append({"action": action_type, "applied": False, "error": "member not found"})
+                elif action_type == "bear":
+                    m1 = self._find_member_by_id(act["member_id"])
+                    m2 = self._find_member_by_id(act["target_id"])
+                    if m1 and m2 and m1.id != m2.id:
+                        if not self._consume_budget(m1.id, "bear", 1):
+                            results.append({"action": action_type, "applied": False, "error": "bear_limit_reached"})
+                            continue
+                        ok, reason = self._execution.can_bear(m1, m2, require_consent=True)
+                        if not ok:
+                            results.append({"action": action_type, "applied": False, "error": reason})
+                            continue
+                        child = self._execution.bear(m1, m2, require_consent=True)
+                        if child is not None:
+                            results.append({"action": action_type, "applied": True, "child_id": child.id})
+                        else:
+                            results.append({"action": action_type, "applied": False, "error": "reproduction failed"})
+                    else:
+                        results.append({"action": action_type, "applied": False, "error": "member not found"})
                 elif action_type == "message":
                     from_id = act["from_id"]
                     to_id = act["to_id"]
@@ -599,12 +692,13 @@ class WorldKernel:
         trade_volume = int(round(sum(benefit_dict.values()))) + len(benefit_land_dict)
         conflict_count = len(attack_dict)
 
-        # Save structured round chronicle for live dashboard & history
+        # Save structured round chronicle & post-settlement map snapshot for live dashboard & history
         round_events = list(getattr(self._execution, "round_events", []))
         self._round_chronicles[self._round_id] = round_events
         if len(self._round_chronicles) > 100:
             oldest = sorted(self._round_chronicles.keys())[0]
             self._round_chronicles.pop(oldest, None)
+        self._store_round_snapshot(snap_after)
 
         metrics = compute_round_metrics(
             members=snap_after.members,

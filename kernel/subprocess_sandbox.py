@@ -74,6 +74,10 @@ class SubprocessSandbox:
                 "last_round_offers_made": {str(k): float(v) for k, v in (getattr(m, "last_round_offers_made", {}) or {}).items()},
                 "last_round_offers_received": {str(k): float(v) for k, v in (getattr(m, "last_round_offers_received", {}) or {}).items()},
                 "interaction_memory": im_clean,
+                "parent_ids": list(getattr(m, "parent_ids", [])),
+                "children_ids": list(getattr(m, "children_ids", [])),
+                "generation": int(getattr(m, "generation", 0)),
+                "can_reproduce": bool(getattr(m, "is_qualified_to_reproduce", False) and float(m.vitality) >= 45.0 and float(m.cargo) >= 15.0),
             })
         msgs_raw = getattr(engine, "messages", {}) or {}
         msgs = {str(k): list(v)[-10:] for k, v in msgs_raw.items()}
@@ -84,6 +88,7 @@ class SubprocessSandbox:
             "round_id": int(getattr(engine, "current_round", 0)),
             "season": season_name,
             "season_multiplier": season_mult,
+            "max_population": int(getattr(engine, "max_population", 10)),
             "members": members,
             "land": {"shape": list(engine.land.shape)},
             "messages": msgs,

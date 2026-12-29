@@ -236,8 +236,8 @@ class IslandExecution(
     def attack(self, member_1, member_2):
         super()._attack(member_1, member_2)
 
-    def bear(self, member_1, member_2):
-        super()._bear(member_1, member_2)
+    def bear(self, member_1, member_2, require_consent: bool = True):
+        return super()._bear(member_1, member_2, require_consent=require_consent)
     
     def expand(self, member_1):
         super()._expand(member_1)

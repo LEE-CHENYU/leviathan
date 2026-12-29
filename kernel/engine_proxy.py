@@ -26,6 +26,10 @@ class MemberProxy:
     last_round_offers_made: Dict[int, float] = field(default_factory=dict)
     last_round_offers_received: Dict[int, float] = field(default_factory=dict)
     interaction_memory: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    parent_ids: List[int] = field(default_factory=list)
+    children_ids: List[int] = field(default_factory=list)
+    generation: int = 0
+    can_reproduce: bool = False
 
     @property
     def land(self) -> int:
@@ -73,6 +77,10 @@ class EngineProxy:
                 "last_round_offers_made": _normalize_int_key_dict(m.get("last_round_offers_made")),
                 "last_round_offers_received": _normalize_int_key_dict(m.get("last_round_offers_received")),
                 "interaction_memory": dict(m.get("interaction_memory") or {}),
+                "parent_ids": list(m.get("parent_ids") or []),
+                "children_ids": list(m.get("children_ids") or []),
+                "generation": int(m.get("generation", 0)),
+                "can_reproduce": bool(m.get("can_reproduce", False)),
             }
             self.current_members.append(MemberProxy(**kwargs))
         land_shape = state["land"]["shape"]
@@ -80,6 +88,7 @@ class EngineProxy:
         self.current_round: int = int(state.get("round_id", 0))
         self.season: str = str(state.get("season", "Spring"))
         self.season_multiplier: float = float(state.get("season_multiplier", 1.0))
+        self.max_population: int = int(state.get("max_population", 10))
         self.messages: Dict[int, List[str]] = {
             int(k): list(v) for k, v in (state.get("messages") or {}).items()
         }
@@ -101,6 +110,9 @@ class EngineProxy:
 
     def expand(self, member: MemberProxy) -> None:
         self.actions.append({"action": "expand", "member_id": self._id_of(member)})
+
+    def bear(self, member: MemberProxy, partner: MemberProxy) -> None:
+        self.actions.append({"action": "bear", "member_id": self._id_of(member), "target_id": self._id_of(partner)})
 
     def send_message(self, from_id: Any, to_id: Any, message: str) -> None:
         self.actions.append({

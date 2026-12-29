@@ -133,12 +133,20 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
             m["agent_name"] = None
             m["agent_description"] = ""
 
-    # Complete member directory (living + dead) so chronicles resolve names & colors
+    # Complete member directory (living + dead) so chronicles resolve names, colors & family lineage
     living_ids = {m["id"] for m in snap_dict["members"]}
     member_directory: Dict[str, Dict[str, Any]] = {}
-    for m in getattr(kernel._execution, "all_members", []):
+    all_members_list = getattr(kernel._execution, "all_members", [])
+    total_births = 0
+    max_generation = 0
+    for m in all_members_list:
         ag = agent_by_member.get(m.id)
         raw_color = getattr(m, "_color", [140, 140, 180])
+        gen = int(getattr(m, "generation", 0))
+        if gen > 0:
+            total_births += 1
+        if gen > max_generation:
+            max_generation = gen
         member_directory[str(m.id)] = {
             "id": m.id,
             "name": getattr(m, "name", f"Member {m.id}"),
@@ -146,6 +154,9 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
             "agent_description": ag["description"] if ag else "",
             "color": [int(c) for c in raw_color],
             "alive": m.id in living_ids,
+            "parent_ids": list(getattr(m, "parent_ids", [])),
+            "children_ids": list(getattr(m, "children_ids", [])),
+            "generation": gen,
         }
 
     # Metrics + metrics history
@@ -189,11 +200,23 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
     season_name = snap_dict["land"].get("season", "Spring")
     season_mult = snap_dict["land"].get("season_multiplier", 1.0)
 
+    chronicle = kernel.get_round_chronicles(limit=chronicle_limit)
+    snapshot_round_ids = [c["round_id"] for c in chronicle]
+    if snapshot_round_ids and snapshot_round_ids[0] == 1:
+        snapshot_round_ids = [0] + snapshot_round_ids
+    round_snapshots = {
+        str(r): rs
+        for r, rs in kernel.get_round_snapshots(round_ids=snapshot_round_ids).items()
+    }
+
     return {
         "world": {
             "world_id": snapshot.world_id,
             "round_id": snapshot.round_id,
             "member_count": living_count,
+            "max_population": int(getattr(kernel._execution, "max_population", 10)),
+            "total_births": total_births,
+            "max_generation": max_generation,
             "total_vitality": round(sum(m.get("vitality", 0.0) for m in snap_dict["members"]), 2),
             "active_mechanisms_count": len(mechanism_registry.get_active()),
             "pending_proposals_count": len(mechanism_registry.get_votable()) + len(mechanism_registry.get_pending()),
@@ -213,7 +236,8 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
         "snapshot": snap_dict,
         "agents": agents_list,
         "member_directory": member_directory,
-        "chronicle": kernel.get_round_chronicles(limit=chronicle_limit),
+        "chronicle": chronicle,
+        "round_snapshots": round_snapshots,
         "messages": kernel.get_recent_messages(limit=50),
         "mechanisms": mechanisms,
         "last_actions": {str(k): v for k, v in kernel.get_last_submitted_actions().items()},
@@ -241,6 +265,16 @@ def get_deadline(request: Request) -> DeadlineResponse:
         deadline_utc=round_state.deadline.isoformat() if round_state.deadline else None,
         seconds_remaining=round_state.seconds_remaining(),
     )
+
+
+@router.get("/rounds/{round_id}/snapshot")
+def get_round_snapshot(round_id: int, request: Request) -> Dict[str, Any]:
+    """Return the compact map snapshot (owner_grid + members) for a specific round."""
+    kernel = request.app.state.leviathan["kernel"]
+    snap = kernel.get_round_snapshot(round_id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail=f"Snapshot for round {round_id} not found")
+    return snap
 
 
 @router.get("/rounds/{round_id}", response_model=RoundReceiptResponse)

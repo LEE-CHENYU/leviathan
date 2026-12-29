@@ -157,6 +157,14 @@
       border-color: rgba(56,189,248,0.5);
       color: var(--white);
     }
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    button:disabled:hover {
+      background: var(--card);
+      border-color: var(--border-strong);
+    }
 
     main {
       max-width: 1560px;
@@ -413,6 +421,7 @@
     .ev-tag.offer_land, .ev-tag.expand { background: var(--land-bg); color: var(--land); }
     .ev-tag.message { background: var(--msg-bg); color: var(--msg); }
     .ev-tag.law { background: var(--law-bg); color: var(--law); }
+    .ev-tag.birth { background: rgba(244,114,182,0.18); color: #f472b6; }
     .ev-tag.death { background: rgba(239,68,68,0.28); color: #fca5a5; }
 
     .agent-badge {
@@ -642,10 +651,10 @@
               <button class="chip on c-msg" data-layer="message" onclick="toggleLayer('message', this)">💬 Comms</button>
               <button class="chip on" data-layer="allies" onclick="toggleLayer('allies', this)">🛡️ Allies</button>
               <span class="round-nav">
-                <button onclick="stepMapRound(-1)" title="Previous round">&lsaquo;</button>
+                <button id="btn-map-prev" onclick="stepMapRound(-1)" title="Previous round">&lsaquo;</button>
                 <span id="map-round-badge" style="min-width:54px;text-align:center;color:var(--bright)">Live</span>
-                <button onclick="stepMapRound(1)" title="Next round">&rsaquo;</button>
-                <button onclick="pinLiveRound()" title="Jump to live">Live</button>
+                <button id="btn-map-next" onclick="stepMapRound(1)" title="Next round">&rsaquo;</button>
+                <button id="btn-map-live" class="active" onclick="pinLiveRound()" title="Jump to live">Live</button>
               </span>
             </div>
           </div>
@@ -783,22 +792,30 @@
   <script>
     const BASE = window.location.origin;
 
-    // Distinct, accessible palette for up to 12 members (overrides dark/muddy random RGBs)
+    // Distinct, accessible palette for up to 16 members across generations
     const PALETTE = [
       '#f97316', // 0 orange (Expansionist)
       '#34d399', // 1 emerald (Diplomat)
       '#38bdf8', // 2 sky (Strategist)
       '#a78bfa', // 3 violet (Reformer)
       '#fbbf24', // 4 amber (Merchant)
-      '#f472b6', // 5 pink
+      '#f472b6', // 5 pink (Gen-1+)
       '#2dd4bf', // 6 teal
       '#fb7185', // 7 rose
       '#818cf8', // 8 indigo
       '#a3e635', // 9 lime
+      '#22d3ee', // 10 cyan
+      '#e879f9', // 11 fuchsia
+      '#facc15', // 12 yellow
+      '#60a5fa', // 13 blue
+      '#4ade80', // 14 green
+      '#fb923c', // 15 tangerine
     ];
 
     const state = {
       data: null,
+      worldId: null,
+      roundCache: {}, // round_id -> { round_id, events, owner_grid?, members?, season?, season_multiplier? }
       layers: { attack: true, offer: true, message: true, allies: true },
       chronicleFilter: 'key',
       lawTab: 'active',
@@ -871,13 +888,102 @@
       renderNetwork();
     }
 
+    function syncRoundCache(data) {
+      const wid = data?.world?.world_id || null;
+      if (state.worldId && wid && state.worldId !== wid) {
+        state.roundCache = {};
+        state.pinnedRoundId = null;
+        state.selectedMemberId = null;
+        state.lastKeys = { chronicle: '', comms: '', laws: '' };
+        state.openLawIds.clear();
+      }
+      state.worldId = wid;
+
+      const snaps = data?.round_snapshots || {};
+      const ch = data?.chronicle || [];
+
+      for (const c of ch) {
+        const rid = Number(c.round_id);
+        if (!Number.isFinite(rid)) continue;
+        const entry = state.roundCache[rid] || { round_id: rid, events: [] };
+        entry.events = c.events || [];
+        const rs = snaps[String(rid)];
+        if (rs && rs.owner_grid) {
+          entry.owner_grid = rs.owner_grid;
+          entry.members = rs.members || [];
+          entry.season = rs.season;
+          entry.season_multiplier = rs.season_multiplier;
+        }
+        state.roundCache[rid] = entry;
+      }
+
+      for (const [k, rs] of Object.entries(snaps)) {
+        const rid = Number(k);
+        if (!Number.isFinite(rid) || !rs || !rs.owner_grid) continue;
+        const entry = state.roundCache[rid] || { round_id: rid, events: [] };
+        entry.owner_grid = rs.owner_grid;
+        entry.members = rs.members || [];
+        entry.season = rs.season;
+        entry.season_multiplier = rs.season_multiplier;
+        state.roundCache[rid] = entry;
+      }
+
+      // Bound cache size while keeping the currently pinned round intact
+      const keys = Object.keys(state.roundCache).map(Number).sort((a, b) => a - b);
+      while (keys.length > 200) {
+        const dropIdx = keys.findIndex(k => k !== state.pinnedRoundId);
+        if (dropIdx === -1) break;
+        delete state.roundCache[keys[dropIdx]];
+        keys.splice(dropIdx, 1);
+      }
+    }
+
+    function getAvailableMapRounds() {
+      const ids = Object.keys(state.roundCache).map(Number).filter(Number.isFinite);
+      ids.sort((a, b) => a - b);
+      return ids;
+    }
+
+    function reconstructHistoricalGrid(targetRoundId, liveGrid) {
+      // Fallback when talking to a server that does not emit round_snapshots:
+      // unwind expand & offer_land events backwards from the live grid.
+      const grid = liveGrid.map(row => row.slice());
+      const rows = grid.length;
+      const cols = rows ? grid[0].length : 0;
+      const rounds = getAvailableMapRounds();
+      for (let i = rounds.length - 1; i >= 0; i--) {
+        const rid = rounds[i];
+        if (rid <= targetRoundId) break;
+        const entry = state.roundCache[rid];
+        const evs = (entry && entry.events) || [];
+        for (let j = evs.length - 1; j >= 0; j--) {
+          const ev = evs[j];
+          if (!ev || !ev.coord) continue;
+          const [r, c] = ev.coord;
+          if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
+          if (ev.type === 'expand') {
+            if (grid[r][c] === ev.actor_id) grid[r][c] = -1;
+          } else if (ev.type === 'offer_land') {
+            if (grid[r][c] === ev.target_id) grid[r][c] = ev.actor_id;
+          }
+        }
+      }
+      return grid;
+    }
+
     function stepMapRound(delta) {
-      if (!state.data || !state.data.chronicle || !state.data.chronicle.length) return;
-      const rounds = state.data.chronicle.map(c => c.round_id);
-      const cur = state.pinnedRoundId ?? rounds[rounds.length - 1];
+      const rounds = getAvailableMapRounds();
+      if (!rounds.length) return;
+      const latestRid = rounds[rounds.length - 1];
+      const cur = state.pinnedRoundId ?? latestRid;
       const idx = rounds.indexOf(cur);
-      const nextIdx = Math.max(0, Math.min(rounds.length - 1, (idx === -1 ? rounds.length - 1 : idx) + delta));
-      state.pinnedRoundId = rounds[nextIdx];
+      const baseIdx = idx === -1 ? rounds.length - 1 : idx;
+      const nextIdx = Math.max(0, Math.min(rounds.length - 1, baseIdx + delta));
+      if (nextIdx === rounds.length - 1 && delta > 0) {
+        state.pinnedRoundId = null;
+      } else {
+        state.pinnedRoundId = rounds[nextIdx];
+      }
       renderMap();
     }
 
@@ -906,6 +1012,8 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         state.pinnedRoundId = null;
         state.selectedMemberId = null;
+        state.worldId = null;
+        state.roundCache = {};
         state.lastKeys = { chronicle: '', comms: '', laws: '' };
         state.openLawIds.clear();
         await refresh();
@@ -920,14 +1028,60 @@
       else { el.style.display = 'none'; }
     }
 
-    function getDisplayRoundChronicle() {
-      const ch = (state.data && state.data.chronicle) || [];
-      if (!ch.length) return { round_id: state.data?.world?.round_id || 0, events: [] };
+    function getDisplayRoundState() {
+      const snap = state.data && state.data.snapshot;
+      if (!snap || !snap.land || !snap.land.owner_grid) return null;
+
+      const rounds = getAvailableMapRounds();
+      const latestRid = rounds.length ? rounds[rounds.length - 1] : null;
+
+      let isHistorical = false;
+      let entry = null;
       if (state.pinnedRoundId !== null) {
-        const found = ch.find(c => c.round_id === state.pinnedRoundId);
-        if (found) return found;
+        if (state.roundCache[state.pinnedRoundId]) {
+          entry = state.roundCache[state.pinnedRoundId];
+          isHistorical = true;
+        } else {
+          state.pinnedRoundId = null;
+        }
       }
-      return ch[ch.length - 1];
+
+      if (!entry && latestRid !== null) {
+        entry = state.roundCache[latestRid];
+      }
+
+      if (!entry) {
+        return {
+          round_id: state.data?.world?.round_id || snap.round_id || 0,
+          events: [],
+          owner_grid: snap.land.owner_grid,
+          members: snap.members || [],
+          isHistorical: false,
+          rounds,
+        };
+      }
+
+      let grid;
+      let members;
+      if (entry.owner_grid) {
+        grid = entry.owner_grid;
+        members = entry.members || [];
+      } else if (isHistorical) {
+        grid = reconstructHistoricalGrid(entry.round_id, snap.land.owner_grid);
+        members = snap.members || [];
+      } else {
+        grid = snap.land.owner_grid;
+        members = snap.members || [];
+      }
+
+      return {
+        round_id: entry.round_id,
+        events: entry.events || [],
+        owner_grid: grid,
+        members,
+        isHistorical,
+        rounds,
+      };
     }
 
     // ──────────────────────────────────────────────
@@ -936,10 +1090,11 @@
     function renderMap() {
       const canvas = document.getElementById('map-canvas');
       const ctx = canvas.getContext('2d');
-      const snap = state.data && state.data.snapshot;
-      if (!snap || !snap.land || !snap.land.owner_grid) return;
+      const display = getDisplayRoundState();
+      if (!display || !display.owner_grid || !display.owner_grid.length) return;
 
-      const grid = snap.land.owner_grid;
+      const grid = display.owner_grid;
+      const displayMembers = display.members || [];
       const rows = grid.length;
       const cols = grid[0].length;
       const dpr = window.devicePixelRatio || 1;
@@ -955,12 +1110,37 @@
       canvas.height = Math.round(cssH * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      state.mapGeom = { rows, cols, cell, pad, grid };
+      state.mapGeom = {
+        rows,
+        cols,
+        cell,
+        pad,
+        grid,
+        members: displayMembers,
+        roundId: display.round_id,
+        isHistorical: display.isHistorical,
+      };
 
-      const roundObj = getDisplayRoundChronicle();
-      const roundEvents = roundObj.events || [];
+      const roundEvents = display.events || [];
       const badge = document.getElementById('map-round-badge');
-      badge.textContent = state.pinnedRoundId !== null ? `R${roundObj.round_id}` : `Live R${roundObj.round_id}`;
+      badge.textContent = display.isHistorical ? `R${display.round_id}` : `Live R${display.round_id}`;
+      badge.style.color = display.isHistorical ? 'var(--land)' : 'var(--bright)';
+
+      const rounds = display.rounds || [];
+      const curIdx = rounds.indexOf(display.round_id);
+      const prevBtn = document.getElementById('btn-map-prev');
+      const nextBtn = document.getElementById('btn-map-next');
+      const liveBtn = document.getElementById('btn-map-live');
+      if (prevBtn) prevBtn.disabled = rounds.length < 2 || curIdx <= 0;
+      if (nextBtn) nextBtn.disabled = !display.isHistorical || rounds.length < 2 || curIdx >= rounds.length - 1;
+      if (liveBtn) liveBtn.classList.toggle('active', !display.isHistorical);
+
+      const hint = document.getElementById('map-hint');
+      if (hint) {
+        hint.textContent = display.isHistorical
+          ? `Viewing Round ${display.round_id} history · Click Live to resume`
+          : 'Hover tile for stats · Click territory to inspect';
+      }
 
       // Track newly expanded / transferred tiles this round
       const newTiles = new Set();
@@ -1101,7 +1281,7 @@
       // Layer 1: Standing Bilateral Alliances
       if (state.layers.allies) {
         const drawn = new Set();
-        for (const m of snap.members) {
+        for (const m of displayMembers) {
           for (const allyId of (m.allies || [])) {
             const key = [Math.min(m.id, allyId), Math.max(m.id, allyId)].join('-');
             if (drawn.has(key)) continue;
@@ -1148,7 +1328,7 @@
       }
 
       // Draw Capital Badges at each member's anchor
-      for (const m of snap.members) {
+      for (const m of displayMembers) {
         const pos = anchors[String(m.id)];
         if (!pos) continue;
         const col = memberColor(m.id);
@@ -1204,11 +1384,13 @@
       canvas.addEventListener('mousemove', e => {
         const hit = tileAt(e);
         if (!hit || !state.data) { tip.style.display = 'none'; return; }
-        let html = `<div class="mono" style="color:var(--text-dim);margin-bottom:3px">Tile (${hit.r}, ${hit.c})</div>`;
+        const g = state.mapGeom;
+        const roundTag = g && g.isHistorical ? ` · R${g.roundId}` : '';
+        let html = `<div class="mono" style="color:var(--text-dim);margin-bottom:3px">Tile (${hit.r}, ${hit.c})${roundTag}</div>`;
         if (hit.owner < 0) {
           html += `<div>Unclaimed wilderness</div>`;
         } else {
-          const m = (state.data.snapshot.members || []).find(x => x.id === hit.owner);
+          const m = ((g && g.members) || state.data.snapshot.members || []).find(x => x.id === hit.owner);
           const col = memberColor(hit.owner);
           html += `<div style="font-weight:700;color:${col}">${esc(memberLabel(hit.owner))} (#${hit.owner})</div>`;
           if (m) {
@@ -1398,7 +1580,7 @@
       const f = state.chronicleFilter;
       if (f === 'all') return true;
       if (f === 'key') {
-        return ['attack', 'offer', 'offer_land', 'expand', 'death', 'mechanism_proposed', 'mechanism_approved', 'mechanism_rejected'].includes(ev.type);
+        return ['attack', 'offer', 'offer_land', 'expand', 'birth', 'death', 'mechanism_proposed', 'mechanism_approved', 'mechanism_rejected'].includes(ev.type);
       }
       if (f === 'law') return ev.type.startsWith('mechanism_');
       if (f === 'land') return ev.type === 'expand' || ev.type === 'offer_land';
@@ -1446,6 +1628,11 @@
           return `${esc(memberLabel(c.member_id))} ${bits.join(' ')}`;
         }).join(', ');
         return `<div class="ev-row"><span class="ev-tag law">RULE</span><div><em>${esc(ev.description)}</em>: <span class="mono" style="color:var(--law)">${summary}</span></div></div>`;
+      }
+      if (ev.type === 'birth') {
+        const pids = ev.parent_ids || [];
+        const pHtml = pids.map(p => badgeHtml(p)).join(' &amp; ');
+        return `<div class="ev-row"><span class="ev-tag birth">👶 BIRTH</span><div>${badgeHtml(ev.child_id)} <span class="ev-tag birth">Gen ${ev.generation || 1}</span> born to ${pHtml} <span style="color:var(--text-dim)">(${ev.land_num || 0} tiles, ${Number(ev.vitality || 50).toFixed(0)}♥)</span></div></div>`;
       }
       if (ev.type === 'death') {
         const by = ev.killer_id !== undefined ? ` slain by ${badgeHtml(ev.killer_id)}` : ` (${esc(ev.cause || 'died')})`;
@@ -1601,13 +1788,16 @@
         const allyHtml = (m.allies && m.allies.length)
           ? m.allies.map(a => `<span class="ev-tag offer" style="margin-right:3px">${esc(memberLabel(a))}</span>`).join('')
           : '<span style="color:var(--text-dim)">none</span>';
+        const genTag = (m.generation || 0) > 0
+          ? `<span class="ev-tag birth" style="margin-left:4px">G${m.generation}</span>`
+          : '';
         const isSel = state.selectedMemberId === m.id;
         return `
           <tr class="${isSel ? 'selected' : ''}" onclick="selectMember(${m.id})">
             <td>
               <span class="agent-dot" style="background:${col};margin-right:6px"></span>
-              <strong style="color:var(--white)">${esc(m.agent_name || m.name)}</strong>
-              <span class="mono" style="font-size:10px;color:var(--text-dim)"> ${m.agent_name ? esc(m.name) + ' ' : ''}#${m.id}</span>
+              <strong style="color:var(--white)">${esc(m.agent_name || m.name)}</strong>${genTag}
+              <span class="mono" style="font-size:10px;color:var(--text-dim)"> ${m.agent_name && m.agent_name !== m.name ? esc(m.name) + ' ' : ''}#${m.id}</span>
             </td>
             <td>
               <div class="mini-bar">
@@ -1664,6 +1854,15 @@
         if (!entries.length) return '<span style="color:var(--text-dim)">none</span>';
         return entries.map(([k, v]) => `${esc(memberLabel(k))}: ${Number(v).toFixed(1)}`).join(', ');
       };
+      const pids = dirInfo?.parent_ids || live?.parent_ids || [];
+      const cids = dirInfo?.children_ids || live?.children_ids || [];
+      const gen = dirInfo?.generation ?? live?.generation ?? 0;
+      const parentsHtml = pids.length ? pids.map(p => badgeHtml(p)).join(' &amp; ') : '<span style="color:var(--text-dim)">Founder (Gen 0)</span>';
+      const childrenHtml = cids.length ? cids.map(c => badgeHtml(c)).join(', ') : '<span style="color:var(--text-dim)">none yet</span>';
+      const noteMatch = (lastAct?.code || '').match(/^\s*#\s*NOTE\s*:\s*(.+)$/im);
+      const noteHtml = noteMatch
+        ? `<div style="margin-bottom:8px;padding:6px 9px;background:rgba(167,139,250,0.10);border-left:3px solid var(--law);border-radius:4px;font-size:11px;color:var(--white)"><span class="mono" style="color:var(--law);font-weight:700">JOURNAL:</span> ${esc(noteMatch[1].trim())}</div>`
+        : '';
 
       box.classList.add('open');
       box.innerHTML = `
@@ -1671,6 +1870,7 @@
           <div>
             <span class="agent-dot" style="background:${memberColor(id)};margin-right:6px"></span>
             <strong style="color:var(--white);font-size:14px">${esc(memberLabel(id))}</strong>
+            ${gen > 0 ? `<span class="ev-tag birth" style="margin-left:5px">Gen ${gen}</span>` : ''}
             <span class="mono" style="color:var(--text-dim);font-size:11px"> (${esc(dirInfo?.name || '')} #${id})</span>
             ${dirInfo?.agent_description ? `<div style="font-size:11px;color:var(--text);margin-top:3px">${esc(dirInfo.agent_description)}</div>` : ''}
           </div>
@@ -1678,6 +1878,11 @@
         </div>
         <div class="insp-grid">
           <div>
+            <div class="mono" style="font-size:10px;color:#f472b6;text-transform:uppercase;margin-bottom:6px">Family Lineage</div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:4px;margin-bottom:12px">
+              <div><span style="color:var(--text-dim)">Parents:</span> ${parentsHtml}</div>
+              <div><span style="color:var(--text-dim)">Children:</span> ${childrenHtml}</div>
+            </div>
             <div class="mono" style="font-size:10px;color:var(--msg);text-transform:uppercase;margin-bottom:6px">Cumulative Interaction Memory</div>
             <div style="font-size:12px;display:flex;flex-direction:column;gap:4px">
               <div><span class="pos">Offers given:</span> ${fmtMap(im.benefit_given)}</div>
@@ -1694,6 +1899,7 @@
             <div class="mono" style="font-size:10px;color:var(--law);text-transform:uppercase;margin-bottom:6px">
               Latest Submitted Action Code ${lastAct ? `(Round ${lastAct.round_id})` : ''}
             </div>
+            ${noteHtml}
             ${lastAct?.error ? `<div class="mono neg" style="font-size:11px;margin-bottom:6px">Sandbox error: ${esc(lastAct.error)}</div>` : ''}
             <pre class="code-block" style="max-height:220px;overflow-y:auto">${esc(lastAct ? lastAct.code : '# No action code submitted yet')}</pre>
           </div>
@@ -1745,8 +1951,14 @@
       sp.textContent = `${sInfo.icon} ${w.season || sInfo.name} ${Number(w.season_multiplier || sInfo.mult).toFixed(2)}x`;
 
       // KPIs
-      document.getElementById('k-pop').textContent = `${w.member_count} / ${totalEver}`;
-      document.getElementById('k-pop-sub').textContent = fallen ? `${fallen} fallen` : 'all thriving';
+      const maxPop = w.max_population || 10;
+      const births = w.total_births || 0;
+      const maxGen = w.max_generation || 0;
+      document.getElementById('k-pop').textContent = `${w.member_count} / ${maxPop}`;
+      const popBits = [];
+      if (births > 0) popBits.push(`${births} birth${births === 1 ? '' : 's'} (G${maxGen})`);
+      if (fallen > 0) popBits.push(`${fallen} fallen`);
+      document.getElementById('k-pop-sub').textContent = popBits.length ? popBits.join(' · ') : 'all thriving';
       const avgVit = w.member_count > 0 ? (m.total_vitality / w.member_count) : 0;
       document.getElementById('k-vit').textContent = avgVit.toFixed(1);
       document.getElementById('k-vit-sub').textContent = `total ${Math.round(m.total_vitality)}`;
@@ -1777,6 +1989,7 @@
         const res = await fetch(BASE + '/v1/world/observer?history_limit=80&chronicle_limit=25');
         if (!res.ok) throw new Error('HTTP ' + res.status);
         state.data = await res.json();
+        syncRoundCache(state.data);
         state.deadlineSnapshot = state.data.deadline;
         state.lastFetchMs = Date.now();
         showError(null);

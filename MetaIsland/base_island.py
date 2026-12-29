@@ -24,7 +24,8 @@ class Island():
     }
 
     _NEIGHBOR_SEARCH_RANGE = 1000
-    _REPRODUCE_REQUIREMENT = 100                            # 生育条件：双亲血量和仓库之和大于这个值
+    _REPRODUCE_REQUIREMENT = 80                             # 生育条件：双亲各自血量和仓库之和大于这个值
+    _REPRODUCE_COOLDOWN = 8                                 # 生育冷却回合数
     assert _REPRODUCE_REQUIREMENT > Member._CHILD_VITALITY
 
     # 记录/输出周期
@@ -62,6 +63,7 @@ class Island():
 
         self.init_member_num = init_member_number
         self.current_member_num = self.init_member_num
+        self.max_population = max(10, int(init_member_number) * 2)
 
         # 初始人物列表，全体人物列表，当前人物列表
         self.init_members = [Member(self._NAME_LIST[i], id=i, surviver_id=i, rng=self._rng) for i in range(self.init_member_num)]
@@ -1035,11 +1037,54 @@ class Island():
         交易与交流
         """
 
+    def can_bear(
+        self,
+        member_1: Member,
+        member_2: Member,
+        require_consent: bool = True,
+    ) -> Tuple[bool, str]:
+        """Validate whether member_1 and member_2 can safely and consensually reproduce."""
+        if member_1 is member_2 or member_1.id == member_2.id:
+            return False, "cannot reproduce with self"
+        if member_1 not in self.current_members or member_2 not in self.current_members:
+            return False, "both parents must be alive"
+        max_pop = int(getattr(self, "max_population", 10))
+        if len(self.current_members) >= max_pop:
+            return False, f"population cap reached ({max_pop})"
+        if not member_1.is_qualified_to_reproduce:
+            return False, f"parent {member_1.id} unqualified (need age>={Member._MIN_REPRODUCE_AGE}, land>={Member._LAND_HERITAGE + 1})"
+        if not member_2.is_qualified_to_reproduce:
+            return False, f"parent {member_2.id} unqualified (need age>={Member._MIN_REPRODUCE_AGE}, land>={Member._LAND_HERITAGE + 1})"
+        if float(member_1.vitality) < 45.0 or float(member_2.vitality) < 45.0:
+            return False, "both parents need vitality >= 45"
+        if float(member_1.cargo) < 15.0 or float(member_2.cargo) < 15.0:
+            return False, "both parents need cargo >= 15"
+        if (float(member_1.cargo) + float(member_1.vitality)) < Island._REPRODUCE_REQUIREMENT or (
+            float(member_2.cargo) + float(member_2.vitality)
+        ) < Island._REPRODUCE_REQUIREMENT:
+            return False, f"both parents need vitality+cargo >= {Island._REPRODUCE_REQUIREMENT}"
+        cd = int(Island._REPRODUCE_COOLDOWN)
+        if (self.current_round - int(getattr(member_1, "last_reproduce_round", -100))) < cd:
+            return False, f"parent {member_1.id} on reproduction cooldown"
+        if (self.current_round - int(getattr(member_2, "last_reproduce_round", -100))) < cd:
+            return False, f"parent {member_2.id} on reproduction cooldown"
+        if require_consent:
+            allies = self._count_mutual_allies(member_1, exclude_id=-1)
+            if member_2.id not in allies:
+                return False, "reproduction requires bilateral alliance consent"
+        return True, "ok"
+
     def _bear(
         self,
         member_1: Member, 
         member_2: Member,
+        require_consent: bool = True,
     ):
+        ok, reason = self.can_bear(member_1, member_2, require_consent=require_consent)
+        if not ok:
+            self._logger.info(f"\t生育未满足条件 ({member_1}, {member_2}): {reason}")
+            return None
+
         child_id = len(self.all_members)
         child_sur_id = self.current_member_num
 
@@ -1057,48 +1102,64 @@ class Island():
             appended_rela_rows=np.zeros((1, self.current_member_num)),
         )
         
-        # 计算双亲给予孩子初始血量
-        vitality_base = Member._CHILD_VITALITY
-        # 双方资源总量
-        member_1_total = member_1.cargo + member_1.vitality
-        member_2_total = member_2.cargo + member_2.vitality
-        total = member_1_total + member_2_total
-        # 按比例扣除损失
+        # 计算双亲给予孩子初始血量 (from cargo first, keeping parents safely above 20 vitality)
+        vitality_base = float(Member._CHILD_VITALITY)
+        member_1_total = float(member_1.cargo) + float(member_1.vitality)
+        member_2_total = float(member_2.cargo) + float(member_2.vitality)
+        total = max(1.0, member_1_total + member_2_total)
         member_1_give = vitality_base * member_1_total / total
         member_2_give = vitality_base * member_2_total / total
-        if member_1.cargo >= member_1_give:
-            member_1.cargo -= member_1_give
-        else:
-            member_1.vitality -= (member_1_give - member_1.cargo)
-            member_1.cargo = 0
-        if member_2.cargo >= member_2_give:
-            member_2.cargo -= member_2_give
-        else:
-            member_2.vitality -= (member_2_give - member_2.cargo)
-            member_2.cargo = 0
+        for parent, give in ((member_1, member_1_give), (member_2, member_2_give)):
+            if parent.cargo >= give:
+                parent.cargo -= give
+            else:
+                shortfall = give - float(parent.cargo)
+                parent.cargo = 0.0
+                parent.vitality = max(20.0, float(parent.vitality) - shortfall)
         child.vitality = vitality_base
-        # 孩子记住父母的付出
+
+        # 孩子与父母建立初始家族纽带 (bilateral family alliance from birth)
         self.relationship_modify("benefit", child, member_1, member_1_give)
         self.relationship_modify("benefit", child, member_2, member_2_give)
+        for parent, give in ((member_1, member_1_give), (member_2, member_2_give)):
+            child.record_interaction("benefit_received", parent.id, give)
+            child.record_interaction("benefit_given", parent.id, 3.0)
+            parent.record_interaction("benefit_given", child.id, give)
+            parent.record_interaction("benefit_received", child.id, 3.0)
 
-        # 父母无条件地offer孩子一次
+        # 父母无条件地offer孩子一次 (seed starting cargo)
         self._offer(member_1, child)
         self._offer(member_2, child)
 
-        # 父母无条件给予孩子土地
+        # 父母给予孩子土地 (1-2 tiles each while ensuring each parent keeps >= 2 tiles)
         center_pos = (member_1.center_of_land(self.land) + member_2.center_of_land(self.land)) / 2
-        for _ in range(Member._LAND_HERITAGE):
-            self._offer_land(
-                member_1, child,
-                assigned_pos=center_pos)
-            self._offer_land(
-                member_2, child, 
-                assigned_pos=center_pos)
+        for parent in (member_1, member_2):
+            tiles_to_give = min(int(Member._LAND_HERITAGE), max(1, int(parent.land_num) - 2))
+            for _ in range(tiles_to_give):
+                if parent.land_num > 1:
+                    self._offer_land(parent, child, assigned_pos=center_pos)
 
         # 孩子计算、恢复血量
         child.recover()
 
-        self._logger.info(f"\t{member_1} 和 {member_2} 生育了 {child}")
+        member_1.last_reproduce_round = self.current_round
+        member_2.last_reproduce_round = self.current_round
+
+        if hasattr(self, "round_events"):
+            self.round_events.append({
+                "type": "birth",
+                "round_id": self.current_round,
+                "child_id": child.id,
+                "child_name": child.name,
+                "parent_ids": [member_1.id, member_2.id],
+                "generation": child.generation,
+                "land_num": int(child.land_num),
+                "vitality": round(float(child.vitality), 1),
+                "cargo": round(float(child.cargo), 1),
+            })
+
+        self._logger.info(f"\t{member_1} 和 {member_2} 生育了 {child} (Gen {child.generation})")
+        return child
 
     def reproduce(
         self, 

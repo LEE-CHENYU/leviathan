@@ -16,7 +16,12 @@ def register_agent(body: AgentRegisterRequest, request: Request):
     """Register a new external agent and assign it to an in-world member."""
     registry = request.app.state.leviathan["registry"]
     kernel = request.app.state.leviathan["kernel"]
-    record = registry.register(body.name, body.description, kernel)
+    record = registry.register(
+        body.name,
+        body.description,
+        kernel,
+        preferred_member_id=body.preferred_member_id,
+    )
     if record is None:
         raise HTTPException(status_code=409, detail="All members are assigned")
     return AgentRegisterResponse(

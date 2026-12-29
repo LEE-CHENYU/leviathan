@@ -101,10 +101,15 @@ class Member():
     ) -> Member:
 
         child = Member(name, id, surviver_id, rng)
-        # child.parent_1 = parent_1
-        # child.parent_2 = parent_2
-        # parent_1.children.append(child)
-        # parent_2.children.append(child)
+        child.parent_ids = [int(parent_1.id), int(parent_2.id)]
+        child.generation = max(int(getattr(parent_1, "generation", 0)), int(getattr(parent_2, "generation", 0))) + 1
+        parent_1.children_ids.append(int(child.id))
+        parent_2.children_ids.append(int(child.id))
+
+        # Inherit productivity from both parents with slight genetic mutation
+        avg_prod = 0.5 * (float(parent_1.productivity) + float(parent_2.productivity))
+        mutated = avg_prod + float(rng.normal(0.0, 0.8))
+        child.productivity = float(np.clip(mutated, cls._MIN_PRODUCTIVITY, cls._MAX_PRODUCTIVITY))
 
         child.vitality = 0
         child.cargo = 0
@@ -128,10 +133,11 @@ class Member():
         self.id = id
         self.surviver_id = surviver_id      # Island.current_members中的编号
 
-        # 亲人链表
-        # self.parent_1 = None
-        # self.parent_2 = None
-        # self.children = []
+        # 亲人谱系 (serializable IDs — avoids deep-copy circular reference issues)
+        self.parent_ids: List[int] = []
+        self.children_ids: List[int] = []
+        self.generation: int = 0
+        self.last_reproduce_round: int = -100
 
         # 人物颜色
         self._color = [0, 0, 0]

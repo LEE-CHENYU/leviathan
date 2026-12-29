@@ -157,6 +157,53 @@ FALLBACK_MECHANISMS = [
 ]
 
 
+CHILD_MUTATION_TRAITS: List[tuple] = [
+    ("Dynasty Guardian", "Protect parents and siblings fiercely, reciprocate family trade, and deter raiders."),
+    ("Frontier Pioneer", "Seek ambitious territory growth to 7-10 tiles while keeping reliable trade allies."),
+    ("Coalition Broker", "Forge cross-family trade pacts, mediate disputes, and champion pragmatic laws."),
+    ("Bold Challenger", "Question old monopolies, test rivals when strong, and secure lucrative deals."),
+    ("Steward of Stability", "Prepare early for Winter, build granary reserves, and support mutual-aid institutions."),
+    ("Opportunistic Innovator", "Adapt fluidly between trade and selective pressure as the island balance shifts."),
+]
+
+
+def build_inherited_persona(
+    child_member: Dict[str, Any],
+    persona_by_member: Dict[int, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Synthesize a bounded, distinct LLM persona inherited from both parents + slight mutation."""
+    child_id = int(child_member.get("id", 0))
+    gen = int(child_member.get("generation", 1) or 1)
+    pids = list(child_member.get("parent_ids") or [])
+    p1 = persona_by_member.get(pids[0]) if len(pids) >= 1 else None
+    p2 = persona_by_member.get(pids[1]) if len(pids) >= 2 else None
+
+    p1_name = p1["name"] if p1 else (f"m{pids[0]}" if len(pids) >= 1 else "Founder")
+    p2_name = p2["name"] if p2 else (f"m{pids[1]}" if len(pids) >= 2 else "Founder")
+    p1_arch = p1["archetype"] if p1 else "Survivor"
+    p2_arch = p2["archetype"] if p2 else "Survivor"
+
+    trait_title, trait_desc = CHILD_MUTATION_TRAITS[child_id % len(CHILD_MUTATION_TRAITS)]
+    child_name = str(child_member.get("name") or f"Heir{child_id}")
+    archetype = _truncate(f"Gen-{gen} {trait_title} ({p1_name}x{p2_name})", 60)
+    parents_str = f"{p1_name}(id={pids[0]}) and {p2_name}(id={pids[1]})" if len(pids) >= 2 else p1_name
+    style = _truncate(
+        f"Born to {parents_str}, blending {p1_arch} and {p2_arch} instincts. {trait_desc} "
+        "Grow to 6-9 tiles, honor family allies, and build your own legacy.",
+        260,
+    )
+    fallback_parent = (p1 if child_id % 2 == 0 else p2) or p1 or p2
+    fallback = fallback_parent["fallback"] if fallback_parent else "strategist"
+    return {
+        "name": child_name,
+        "archetype": archetype,
+        "style": style,
+        "fallback": fallback,
+        "propose_every": 7,
+        "propose_offset": child_id % 7,
+    }
+
+
 def log(msg: str) -> None:
     ts = time.strftime("%H:%M:%S")
     print(f"[{ts}] {msg}", flush=True)
@@ -281,6 +328,13 @@ def summarize_chronicle(
                 cause = ev.get("cause", "unknown")
                 extra = f" by {who(ev['killer_id'])}" if ev.get("killer_id") is not None else ""
                 text = f"[r{rid}] DEATH: {who(ev.get('member_id'))} perished ({cause}{extra})"
+                scored.append((0, -rid, seq, rid, _truncate(text, MAX_CHRONICLE_LINE_CHARS)))
+            elif etype == "birth":
+                pids = ev.get("parent_ids") or []
+                p_str = " & ".join(who(p) for p in pids) if pids else "allies"
+                gen = ev.get("generation", 1)
+                cname = who(ev.get("child_id"))
+                text = f"[r{rid}] BIRTH: {cname} (Gen-{gen}) born to {p_str}!"
                 scored.append((0, -rid, seq, rid, _truncate(text, MAX_CHRONICLE_LINE_CHARS)))
             elif etype == "attack":
                 dmg = float(ev.get("damage", 0.0))
@@ -512,11 +566,17 @@ class Bot:
     def headers(self) -> Dict[str, str]:
         return {"X-API-Key": self.api_key or ""}
 
-    def register(self) -> bool:
+    def register(self, preferred_member_id: Optional[int] = None) -> bool:
         try:
+            payload: Dict[str, Any] = {
+                "name": self.name,
+                "description": f"{self.persona['archetype']}: {self.persona['style']}",
+            }
+            if preferred_member_id is not None:
+                payload["preferred_member_id"] = int(preferred_member_id)
             r = requests.post(
                 f"{self.base_url}/v1/agents/register",
-                json={"name": self.name, "description": f"{self.persona['archetype']}: {self.persona['style']}"},
+                json=payload,
                 timeout=5,
             )
             if r.status_code == 200:
@@ -583,6 +643,8 @@ class Bot:
                     outcomes.append(f"raided_by<-{who(ev.get('actor_id'))}(-{float(ev.get('damage', 0)):.0f}v)")
                 elif et == "offer_land" and ev.get("actor_id") == self.member_id:
                     outcomes.append(f"land->{who(ev.get('target_id'))}")
+                elif et == "birth" and self.member_id in (ev.get("parent_ids") or []):
+                    outcomes.append(f"bore->{who(ev.get('child_id'))}")
 
         action_str = ", ".join(outcomes[:4]) if outcomes else (",".join(prev.get("hints") or []) or "noop")
         dv = float(me["vitality"]) - float(prev["vit"])
@@ -629,17 +691,27 @@ class Bot:
         hist_attacked_me = im.get("attack_received") or {}
         hist_i_attacked = im.get("attack_made") or {}
         allies_list = me.get("allies") or []
+        my_parents = set(me.get("parent_ids") or [])
+        my_children = set(me.get("children_ids") or [])
         ordered_members = sorted(
             members,
             key=lambda x: (0 if x["id"] == self.member_id else 1, (x["id"] - self.member_id) % max(1, len(members) + 1)),
         )
         for m in ordered_members:
             mid = m["id"]
-            label = f"{name_map.get(mid, m.get('name', f'm{mid}'))}(id={mid})"
+            gen = int(m.get("generation", 0) or 0)
+            gen_suffix = f",G{gen}" if gen > 0 else ""
+            label = f"{name_map.get(mid, m.get('name', f'm{mid}'))}(id={mid}{gen_suffix})"
             tags = []
             if mid == self.member_id:
                 tags.append("YOU")
             else:
+                if mid in my_parents:
+                    tags.append("PARENT")
+                elif mid in my_children:
+                    tags.append("CHILD")
+                elif my_parents and (my_parents & set(m.get("parent_ids") or [])):
+                    tags.append("SIBLING")
                 if mid in allies_list:
                     tags.append("ALLY")
                 o_in = _lookup_num(offers_in, mid)
@@ -702,10 +774,23 @@ class Bot:
         )
         journal_line = self.journal if self.journal else "none yet"
 
+        # Check if eligible to bear an heir with a qualified bilateral ally
+        eligible_partners = [
+            m for m in members
+            if m["id"] in allies_list and m.get("can_reproduce") and m["id"] != self.member_id
+        ]
+        repro_hint = ""
+        if me.get("can_reproduce") and eligible_partners and len(members) < 10 and int(me.get("age", 0)) >= 26 and int(me.get("land_num", 0)) >= 5:
+            p = eligible_partners[0]
+            repro_hint = (
+                f" | DYNASTY: You & ALLY {name_map.get(p['id'], p['id'])}(id={p['id']}) can bear an heir "
+                f"via `execution_engine.bear(me, by_id[{p['id']}])`!"
+            )
+
         expand_hint = (
             f"URGENT: You only have {me['land_num']} tiles (net {me.get('net_income',0):+.1f}/r) — call `execution_engine.expand(me)` FIRST!"
             if me["land_num"] < 4 else
-            f"You have {me['land_num']} tiles (net {me.get('net_income',0):+.1f}/r); expand if me.land_num < 10 and me.cargo > 10."
+            f"You have {me['land_num']} tiles (net {me.get('net_income',0):+.1f}/r); expand if me.land_num < 10 and me.cargo > 10.{repro_hint}"
         )
 
         return (
@@ -721,18 +806,17 @@ class Bot:
             f"Your recent rounds:\n{history_block}\n"
             f"Your strategic journal: {journal_line}\n"
             f"Status note: {expand_hint}\n\n"
-            "=== KEY WORLD RULES ===\n"
-            "- Expanding (`execution_engine.expand(me)`) costs 5+0.5*me.land_num cargo (max 1/round). Aim for 4-10 tiles; >14 tiles has heavy upkeep.\n"
-            "- Surplus cargo above 40 spoils 15%/round — trade surplus with partners instead of wasting it!\n"
-            "- Reciprocal offers (`execution_engine.offer(me, target)`) earn BOTH partners a trade dividend (+cargo, +1.5 vit) AND mutual-defense deterrence!\n"
-            "- Attacking (`execution_engine.attack(me, target)`) loots cargo & damages target, BUT deals combat recoil to YOU (heavier vs healthy/allied targets).\n"
-            "- Diplomacy (`execution_engine.send_message(me.id, target.id, 'short lively 1-sentence note')`): address peers by persona name, react to their message/raids/season/bills, and vary your wording.\n\n"
+            "=== KEY RULES ===\n"
+            "- `expand(me)`: costs 5+0.5*land_num cargo (1/r). Aim 4-10 tiles (>14 heavy upkeep). Cargo>40 spoils 15%/r.\n"
+            "- `offer(me, target)`: reciprocal offers earn +cargo/+1.5 vit dividend & ally defense.\n"
+            "- `attack(me, target)`: loots cargo & hurts target, but deals recoil to you (heavier vs healthy/allies).\n"
+            "- `bear(me, ally)`: consensual with bilateral ALLY (age>=22, land>=3, vit>=45, cargo>=15, 8r cd) -> Gen+1 heir!\n"
+            "- `send_message(me.id, target.id, '1-sentence note')`: name peers, react to events/bills, vary wording.\n\n"
             "INSTRUCTIONS:\n"
-            "- Pick your concrete target(s) THIS round by exact `id` from Living members using `by_id.get(ID)` (NEVER write `others[0]`).\n"
-            "- Use `m.land_num` (NOT `m.land`), `m.vitality`, `m.cargo`, `m.id`.\n"
-            "- Write ONLY a ```python``` block (<=15 lines, NO imports). Start with a 1-line `# NOTE: <updated plan/deals/grudges for next round, <=140 chars>` right above `def agent_action(...)`:\n"
+            "- Pick concrete targets by `id` via `by_id.get(ID)` (never `others[0]`); use `m.land_num` (not `m.land`).\n"
+            "- Output ONLY a ```python``` block (<=15 lines, no imports) starting with `# NOTE: <plan for next round, <=140ch>`:\n"
             "```python\n"
-            "# NOTE: Keep trade pact with Diplomat(id=1) for Winter; watch Expansionist(id=0) raids.\n"
+            "# NOTE: Keep pact with Diplomat(id=1) for Winter; watch Expansionist(id=0).\n"
             "def agent_action(execution_engine, member_index):\n"
             "    me = execution_engine.current_members[member_index]\n"
             "    by_id = {m.id: m for m in execution_engine.current_members if m.id != me.id}\n"
@@ -742,8 +826,7 @@ class Bot:
             "    if t:\n"
             "        execution_engine.offer(me, t)\n"
             "        execution_engine.send_message(me.id, t.id, 'Specific message here')\n"
-            "```\n"
-            "Now write YOUR decision for this round!"
+            "```"
         )
 
     def act(
@@ -799,7 +882,7 @@ class Bot:
                 self.member_id = None
                 return
             status = r.json().get("status", r.status_code) if r.ok else f"HTTP {r.status_code}"
-            hints = [a for a in ("expand", "offer_land", "offer", "attack", "send_message") if f".{a}(" in code]
+            hints = [a for a in ("expand", "offer_land", "offer", "attack", "bear", "send_message") if f".{a}(" in code]
             self._pending_turn = {
                 "round_id": round_id,
                 "season": season,
@@ -1073,7 +1156,8 @@ def run_arena(base_url: str, llm_url: str, model: str, max_rounds: int = 0) -> N
             pass
         time.sleep(0.5)
 
-    bots = [Bot(p, base_url, llm_url, model) for p in PERSONAS]
+    bots: List[Bot] = [Bot(p, base_url, llm_url, model) for p in PERSONAS]
+    persona_by_member: Dict[int, Dict[str, Any]] = {}
     current_world_id: Optional[str] = None
     last_round = -1
     rounds_played = 0
@@ -1089,14 +1173,17 @@ def run_arena(base_url: str, llm_url: str, model: str, max_rounds: int = 0) -> N
             dl = obs.get("deadline", {})
             world_id = world.get("world_id")
 
-            # Detect world reset cleanly and re-register all bots
+            # Detect world reset cleanly and re-register founding bots
             if world_id and world_id != current_world_id:
-                log(f"New world detected ({world_id[:8]}...) — registering all bots")
+                log(f"New world detected ({world_id[:8]}...) — registering founding bots")
                 current_world_id = world_id
                 last_round = -1
+                bots = [Bot(p, base_url, llm_url, model) for p in PERSONAS]
+                persona_by_member.clear()
                 for bot in bots:
                     bot.reset_session()
-                    bot.register()
+                    if bot.register() and bot.member_id is not None:
+                        persona_by_member[bot.member_id] = bot.persona
 
             if world.get("paused"):
                 time.sleep(1.0)
@@ -1116,16 +1203,41 @@ def run_arena(base_url: str, llm_url: str, model: str, max_rounds: int = 0) -> N
                 last_round = round_id
                 continue
 
-            # Ensure any unregistered bot grabs an open slot if available
+            living_ids = {m["id"] for m in members}
+            # Remove bots whose members have perished (keep personas in persona_by_member for lineage)
+            bots = [b for b in bots if b.member_id is None or b.member_id in living_ids]
+
+            # Register any unassigned founding bots first
             for bot in bots:
                 if bot.member_id is None:
-                    bot.register()
+                    if bot.register() and bot.member_id is not None:
+                        persona_by_member[bot.member_id] = bot.persona
+
+            # Dynamically adopt any newly born children with blended inherited personas!
+            assigned_ids = {b.member_id for b in bots if b.member_id is not None}
+            for m in members:
+                mid = m["id"]
+                if mid not in assigned_ids:
+                    child_persona = build_inherited_persona(m, persona_by_member)
+                    child_bot = Bot(child_persona, base_url, llm_url, model)
+                    if child_bot.register(preferred_member_id=mid) and child_bot.member_id is not None:
+                        bots.append(child_bot)
+                        persona_by_member[child_bot.member_id] = child_persona
+                        assigned_ids.add(child_bot.member_id)
+                        log(
+                            f"👶 Adopted Gen-{m.get('generation', 1)} child "
+                            f"{child_bot.name}(#m{child_bot.member_id}) [{child_persona['archetype']}]"
+                        )
 
             member_dir = obs.get("member_directory", {})
             name_map = {
                 int(k): (v.get("agent_name") or v.get("name") or f"m{k}")
                 for k, v in member_dir.items()
             }
+            # Ensure newly adopted children's names appear immediately in this round's name_map
+            for bot in bots:
+                if bot.member_id is not None:
+                    name_map[bot.member_id] = bot.name
             all_msgs = obs.get("messages", [])
             all_mechs = obs.get("mechanisms", [])
             chronicle = obs.get("chronicle", [])
