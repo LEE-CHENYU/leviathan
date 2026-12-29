@@ -239,8 +239,8 @@ class IslandExecution(
     def bear(self, member_1, member_2, require_consent: bool = True):
         return super()._bear(member_1, member_2, require_consent=require_consent)
     
-    def expand(self, member_1):
-        super()._expand(member_1)
+    def expand(self, member_1, target=None):
+        super()._expand(member_1, target=target)
 
 
     def execute_code_actions(self) -> None:
@@ -775,9 +775,10 @@ class IslandExecution(
         display_recipient = recipient_key if recipient_key is not None else recipient_id
         print(f"[MSG] Member {sender_key} -> Member {display_recipient}: {message!r}")
         if recipient_key is not None:
-            if recipient_key not in self.messages:
-                self.messages[recipient_key] = []
-            self.messages[recipient_key].append(f"From member_{sender_key}: {message}")
+            inbox = self.messages.setdefault(recipient_key, [])
+            inbox.append(f"From member_{sender_key}: {message}")
+            if len(inbox) > 50:
+                del inbox[:-50]
         else:
             print(f"Invalid message recipient {recipient_id} from member {sender_id}")
 

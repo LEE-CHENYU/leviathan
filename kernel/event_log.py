@@ -53,8 +53,26 @@ class EventLog:
             envelope.event_id = event_id
         self._mem.append(envelope)
         self._total_count += 1
-        if self._store and len(self._mem) > self._MAX_CACHE:
+        if len(self._mem) > self._MAX_CACHE:
             self._mem = self._mem[-self._MAX_CACHE:]
+
+    def recent(self, limit: int, event_type: Optional[str] = None) -> List[EventEnvelope]:
+        """Return up to *limit* most recent cached events (oldest-first) in O(limit) time."""
+        if limit <= 0:
+            return []
+        collected: List[EventEnvelope] = []
+        for e in reversed(self._mem):
+            if event_type is not None and e.event_type != event_type:
+                continue
+            collected.append(e)
+            if len(collected) >= limit:
+                break
+        collected.reverse()
+        return collected
+
+    def since_event_id(self, last_event_id: int) -> List[EventEnvelope]:
+        """Return cached events with event_id strictly greater than *last_event_id*."""
+        return [e for e in self._mem if e.event_id > last_event_id]
 
     def since_round(self, round_id: int) -> List[EventEnvelope]:
         # Fall back to SQLite when cache may not cover the requested range
@@ -70,6 +88,8 @@ class EventLog:
         return None
 
     def clear(self) -> None:
+        if self._store:
+            self._store.clear_events()
         self._mem.clear()
         self._total_count = 0
 

@@ -112,32 +112,45 @@ class TestBalancedGameMechanics:
         assert m0.cargo < 80.0                     # ate & spoiled surplus
 
     def test_standing_mechanism_deltas_and_real_round_metrics(self):
-        """SubprocessSandbox returns mechanism deltas; WorldKernel applies bounded deltas and real trade/conflict metrics."""
+        """SubprocessSandbox returns mechanism deltas; WorldKernel applies conserved deltas and real trade/conflict metrics."""
         wk = self._make_kernel()
         wk.begin_round()
         m0, m1 = wk._execution.current_members[0], wk._execution.current_members[1]
-        m0.cargo, m1.cargo = 30.0, 30.0
+        m0.cargo, m1.cargo = 60.0, 10.0
 
         wk.apply_intended_actions([
             {"action": "offer", "member_id": m0.id, "target_id": m1.id},
             {"action": "attack", "member_id": m1.id, "target_id": m0.id},
         ])
 
+        # Ensure a clear rich/poor spread for conserved redistribution
+        m0.cargo, m1.cargo = 60.0, 10.0
+        for other in wk._execution.current_members[2:]:
+            other.cargo = 20.0
+
         sb = SubprocessSandbox()
         code = (
             "def propose_modification(execution_engine):\n"
             "    if execution_engine.season in ('Spring', 'Summer', 'Autumn', 'Winter'):\n"
-            "        for m in execution_engine.current_members:\n"
-            "            m.cargo += 3.5\n"
+            "        ms = execution_engine.current_members\n"
+            "        rich = max(ms, key=lambda x: x.cargo)\n"
+            "        poor = min(ms, key=lambda x: x.cargo)\n"
+            "        if rich.id != poor.id and rich.cargo > 40:\n"
+            "            transfer = min(4.0, rich.cargo - 40)\n"
+            "            rich.cargo -= transfer\n"
+            "            poor.cargo += transfer\n"
         )
         res = sb.execute_mechanism_code(code, SandboxContext(execution_engine=wk._execution, member_index=0))
         assert res.success is True
-        assert len(res.member_deltas) == 5
+        assert len(res.member_deltas) == 2
 
-        before_cargo = m0.cargo
-        applied = wk.apply_mechanism_deltas(res.member_deltas, mechanism_id="m1", description="Seasonal stimulus")
-        assert len(applied) == 5
-        assert m0.cargo == pytest.approx(before_cargo + 3.5, abs=0.05)
+        total_cargo_before = sum(m.cargo for m in wk._execution.current_members)
+        before_m0, before_m1 = m0.cargo, m1.cargo
+        applied = wk.apply_mechanism_deltas(res.member_deltas, mechanism_id="m1", description="Granary transfer")
+        assert len(applied) == 2
+        assert m0.cargo == pytest.approx(before_m0 - 4.0, abs=0.05)
+        assert m1.cargo == pytest.approx(before_m1 + 4.0, abs=0.05)
+        assert sum(m.cargo for m in wk._execution.current_members) == pytest.approx(total_cargo_before, abs=1e-6)
 
         receipt = wk.settle_round(seed=1)
         assert receipt.round_metrics["trade_volume"] > 0
@@ -625,5 +638,596 @@ console.log('DASHBOARD_SCRUBBER_OK');
         )
         assert proc.returncode == 0, f"Node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         assert "DASHBOARD_SCRUBBER_OK" in proc.stdout
+
+    def test_dashboard_labels_citizens_by_name_not_persona(self):
+        """Dashboard labels living, Gen-1+, and fallen citizens consistently by personal name, not repeatable persona."""
+        import re
+        import shutil
+        import subprocess
+        from pathlib import Path
+
+        if not shutil.which("node"):
+            pytest.skip("node not installed")
+
+        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        m = re.search(r"<script>([\s\S]*?)</script>", html)
+        assert m is not None, "script tag missing in static/dashboard.html"
+        script_src = m.group(1)
+
+        harness = r"""
+const vm = require('vm');
+const assert = require('assert');
+const scriptSrc = process.env.DASHBOARD_JS;
+
+function makeEl(id) {
+  const classes = new Set();
+  const ctxCalls = [];
+  const ctx = {
+    setTransform() {},
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    arc() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    save() {},
+    restore() {},
+    setLineDash() {},
+    measureText(t) { return { width: String(t).length * 6 }; },
+    fillText(t, x, y) { ctxCalls.push({ op: 'fillText', t, x, y }); },
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+  };
+  return {
+    id,
+    style: {},
+    disabled: false,
+    textContent: '',
+    innerHTML: '',
+    scrollTop: 0,
+    width: 560,
+    height: 440,
+    parentElement: { clientWidth: 500, querySelectorAll: () => [] },
+    classList: {
+      add: c => classes.add(c),
+      remove: c => classes.delete(c),
+      toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+      contains: c => classes.has(c),
+    },
+    getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 560, height: 440 }),
+    addEventListener() {},
+    _ctxCalls: ctxCalls,
+  };
+}
+
+const elements = {};
+const getEl = id => (elements[id] || (elements[id] = makeEl(id)));
+
+const sandbox = {
+  console, Math, Number, String, Object, Array, Set, Map, Date, JSON, isFinite,
+  window: { location: { origin: 'http://localhost:8000' }, devicePixelRatio: 1, innerWidth: 1200, innerHeight: 800, addEventListener() {} },
+  document: { getElementById: getEl, querySelectorAll: () => [] },
+  fetch: () => new Promise(() => {}),
+  setInterval: () => 0,
+  confirm: () => true,
+};
+
+vm.createContext(sandbox);
+vm.runInContext(
+  scriptSrc + '\n;this.__test = { state, memberLabel, renderAll, selectMember };',
+  sandbox,
+);
+const api = sandbox.__test;
+
+const payload = {
+  world: {
+    world_id: 'w-names',
+    round_id: 4,
+    member_count: 3,
+    max_population: 10,
+    total_births: 2,
+    max_generation: 1,
+    paused: false,
+    season: 'Spring',
+    season_multiplier: 1.05,
+    active_mechanisms_count: 1,
+    pending_proposals_count: 0,
+  },
+  deadline: { round_id: 4, state: 'accepting', seconds_remaining: 5, pace: 10 },
+  metrics: { round_id: 4, total_vitality: 240, gini_coefficient: 0.1, trade_volume: 10, conflict_count: 1 },
+  metrics_history: [{ round_id: 4, population: 3, total_vitality: 240, gini_coefficient: 0.1, trade_volume: 10, conflict_count: 1 }],
+  snapshot: {
+    round_id: 4,
+    land: {
+      shape: [3, 3],
+      owner_grid: [
+        [1, -1, 2],
+        [-1, -1, -1],
+        [-1, 5, -1],
+      ],
+      season: 'Spring',
+      season_multiplier: 1.05,
+    },
+    members: [
+      { id: 1, name: 'Milos', agent_name: 'Diplomat', vitality: 85, cargo: 30, land_num: 1, overall_productivity: 5, consumption: 2, net_income: 3, age: 20, generation: 0, allies: [2], last_round_actions: {} },
+      { id: 2, name: 'Tauna', agent_name: 'Diplomat', vitality: 80, cargo: 25, land_num: 1, overall_productivity: 4, consumption: 2, net_income: 2, age: 19, generation: 0, allies: [1], last_round_actions: {} },
+      { id: 5, name: 'Norvell', agent_name: 'Norvell', vitality: 75, cargo: 20, land_num: 1, overall_productivity: 4, consumption: 2, net_income: 2, age: 3, generation: 1, parent_ids: [1, 2], allies: [1, 2], last_round_actions: {} },
+    ],
+  },
+  member_directory: {
+    '0': { id: 0, name: 'Carmon', agent_name: 'Expansionist', agent_description: 'Frontier Baron: bold', alive: false, generation: 0, parent_ids: [], children_ids: [] },
+    '1': { id: 1, name: 'Milos', agent_name: 'Diplomat', agent_description: 'Peacemaker: coalition builder', alive: true, generation: 0, parent_ids: [], children_ids: [5] },
+    '2': { id: 2, name: 'Tauna', agent_name: 'Diplomat', agent_description: 'Peacemaker: second diplomat', alive: true, generation: 0, parent_ids: [], children_ids: [5] },
+    '5': { id: 5, name: 'Norvell', agent_name: 'Norvell', agent_description: 'Gen-1 Dynasty Guardian (DiplomatxDiplomat): Born to Milos and Tauna', alive: true, generation: 1, parent_ids: [1, 2], children_ids: [] },
+    '6': { id: 6, name: 'Zosia', agent_name: 'Zosia', agent_description: 'Gen-1 Pioneer', alive: false, generation: 1, parent_ids: [0, 1], children_ids: [] },
+  },
+  chronicle: [
+    {
+      round_id: 4,
+      events: [
+        { type: 'offer', actor_id: 1, target_id: 2, amount: 10, reciprocal: true, trade_dividend: 2 },
+        { type: 'birth', child_id: 5, parent_ids: [1, 2], generation: 1, land_num: 2, vitality: 60 },
+        { type: 'death', member_id: 0, cause: 'starvation' },
+      ],
+    },
+  ],
+  messages: [{ round_id: 4, from_id: 1, to_id: 2, message: 'Trade pact!' }],
+  mechanisms: [
+    { mechanism_id: 'm1', proposer_id: 1, description: 'Granary Fund', status: 'active', submitted_round: 2, votes_yes: 3, votes_no: 0, vote_threshold: 2, code: 'pass' },
+  ],
+  last_actions: {},
+};
+
+api.state.data = payload;
+api.renderAll();
+
+// 1. memberLabel always prefers personal name, even with repeated personas and fallen members
+assert.strictEqual(api.memberLabel(0), 'Carmon');
+assert.strictEqual(api.memberLabel(1), 'Milos');
+assert.strictEqual(api.memberLabel(2), 'Tauna');
+assert.strictEqual(api.memberLabel(5), 'Norvell');
+assert.strictEqual(api.memberLabel(6), 'Zosia');
+
+// 2. Roster shows personal names (and G1 badges) consistently for living and fallen, never personas
+const rosterHtml = getEl('roster-body').innerHTML;
+for (const expected of ['Milos', 'Tauna', 'Norvell', 'Carmon', 'Zosia']) {
+  assert.ok(rosterHtml.includes(expected), 'Roster missing ' + expected);
+}
+assert.ok(!rosterHtml.includes('Diplomat'), 'Roster must not display persona Diplomat');
+assert.ok(!rosterHtml.includes('Expansionist'), 'Roster must not display persona Expansionist');
+assert.strictEqual((rosterHtml.match(/>G1</g) || []).length, 2, 'Both living and fallen Gen-1 citizens should display G1 badge');
+
+// 3. Map capital badges and network graph use personal name abbreviations
+const mapLabels = getEl('map-canvas')._ctxCalls.filter(c => c.op === 'fillText').map(c => c.t);
+assert.ok(mapLabels.includes('MIL') && mapLabels.includes('TAU') && mapLabels.includes('NOR'), 'Unexpected map labels: ' + JSON.stringify(mapLabels));
+assert.ok(!mapLabels.includes('DIP'), 'Map must not use persona abbreviation DIP');
+
+const netSvg = getEl('network-svg').innerHTML;
+assert.ok(netSvg.includes('>Milo<') && netSvg.includes('>Taun<') && netSvg.includes('>Norv<'));
+assert.ok(!netSvg.includes('>Dipl<'));
+
+// 4. Chronicle, Comms, Laws all label citizens by personal name
+for (const elId of ['chronicle-list', 'comms-list', 'laws-list']) {
+  const txt = getEl(elId).innerHTML;
+  assert.ok(txt.includes('Milos'), elId + ' missing Milos');
+  assert.ok(!txt.includes('Diplomat') && !txt.includes('Expansionist'), elId + ' leaked persona label');
+}
+
+// 5. Strategy Inspector uses personal name cleanly without duplicating it
+api.selectMember(1);
+const inspMilos = getEl('agent-inspector').innerHTML;
+assert.ok(inspMilos.includes('>Milos<'));
+assert.ok(!inspMilos.includes('(Milos #1)'), 'Inspector must not duplicate citizen name');
+assert.ok(inspMilos.includes('[Diplomat]'), 'Inspector description should retain persona context');
+
+api.selectMember(5);
+const inspNorvell = getEl('agent-inspector').innerHTML;
+assert.ok(inspNorvell.includes('>Norvell<'));
+assert.ok(!inspNorvell.includes('(Norvell #5)'), 'Inspector must not duplicate Gen-1 name');
+assert.ok(!inspNorvell.includes('[Norvell]'), 'Inspector must not emit redundant [Name] badge');
+
+console.log('DASHBOARD_NAMES_OK');
+"""
+        proc = subprocess.run(
+            ["node", "-e", harness],
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DASHBOARD_JS": script_src},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert proc.returncode == 0, f"Node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert "DASHBOARD_NAMES_OK" in proc.stdout
+
+
+class TestRoundScalingAndResponsiveness:
+    def test_ephemeral_event_log_evicts_and_recent_is_chronological(self):
+        """EventLog bounds _mem even without SQLite and recent() returns latest matching events."""
+        from api.models import EventEnvelope
+        from kernel.event_log import EventLog
+
+        log = EventLog(store=None)
+        for i in range(600):
+            log.append(EventEnvelope(
+                event_id=i + 1,
+                event_type="round_settled" if i % 2 == 0 else "admin_pause",
+                round_id=i + 1,
+                timestamp="t",
+                payload={"round_metrics": {"population": 5}},
+            ))
+
+        assert len(log) == 600
+        assert len(log._mem) == EventLog._MAX_CACHE
+        recent = log.recent(5, event_type="round_settled")
+        assert [e.round_id for e in recent] == [591, 593, 595, 597, 599]
+        assert len(log.since_event_id(595)) == 5
+
+    def test_kernel_bounds_execution_history_and_engine_messages(self):
+        """WorldKernel keeps execution_history rounds and engine message inboxes bounded."""
+        app = build_app(members=3, land_w=10, land_h=10, seed=42)
+        kernel = app.state.leviathan["kernel"]
+        for r in range(1, 35):
+            kernel.begin_round()
+            for _ in range(3):
+                kernel.apply_intended_actions([
+                    {"action": "message", "from_id": 0, "to_id": 1, "message": f"r{r} note"},
+                ])
+            kernel.settle_round(seed=r)
+
+        assert len(kernel._execution.execution_history["rounds"]) <= 20
+        assert len(kernel._execution.messages.get(1, [])) <= 50
+
+    def test_observer_payload_strips_bulky_canary_snapshots_and_caps_terminal_mechs(self):
+        """Observer compacts canary_report and caps rejected/superseded history while preserving detail endpoint."""
+        app = build_app(members=4, land_w=10, land_h=10, seed=42, rate_limit=1000)
+        client = TestClient(app)
+        mech_reg = app.state.leviathan["mechanism_registry"]
+
+        # Create 1 active, 1 pending, and 18 rejected mechanisms with bulky canary reports
+        big_report = {
+            "proposal_id": "p",
+            "proposer_id": 0,
+            "snapshot_before": {"0": {"vitality": 80, "cargo": 30}, "_total_vitality": 320},
+            "snapshot_after": {"0": {"vitality": 80, "cargo": 30}, "_total_vitality": 320},
+            "vitality_change_pct": 0.0,
+            "cargo_change_pct": 0.0,
+            "agents_died": [],
+            "divergence_flags": [],
+            "conservation_violated": False,
+        }
+        active_rec = mech_reg.submit(0, "def propose_modification(e): pass", "Active Law", round_id=1)
+        mech_reg.mark_canary_result(active_rec.mechanism_id, dict(big_report))
+        mech_reg.activate(active_rec.mechanism_id, round_id=1)
+
+        pending_rec = mech_reg.submit(1, "def propose_modification(e): pass", "Pending Law", round_id=2)
+        mech_reg.mark_canary_result(pending_rec.mechanism_id, dict(big_report))
+
+        for r in range(3, 21):
+            rec = mech_reg.submit(0, "def propose_modification(e): pass", f"Rejected Law {r}", round_id=r)
+            mech_reg.mark_canary_result(rec.mechanism_id, dict(big_report))
+            mech_reg.mark_rejected(rec.mechanism_id, round_id=r, reason="test reject")
+
+        obs = client.get("/v1/world/observer?history_limit=10&chronicle_limit=5").json()
+        mechs = obs["mechanisms"]
+        statuses = [m["status"] for m in mechs]
+        assert statuses.count("active") == 1
+        assert statuses.count("canary_clean") == 1
+        assert statuses.count("rejected") == 12  # capped at 12 most recent terminal laws
+        for m in mechs:
+            cr = m["canary_report"]
+            assert cr is not None
+            assert "snapshot_before" not in cr
+            assert "snapshot_after" not in cr
+            assert "vitality_change_pct" in cr
+
+        # Individual mechanism endpoint still exposes full canary_report snapshots
+        detail = client.get(f"/v1/world/mechanisms/{active_rec.mechanism_id}").json()
+        assert "snapshot_before" in detail["canary_report"]
+        assert "snapshot_after" in detail["canary_report"]
+
+    def test_early_settle_finishes_promptly_when_all_living_submit(self):
+        """With early_settle=True, the round settles quickly once every living member submits."""
+        import threading
+        import time
+        from scripts.run_server import _simulation_loop
+
+        app = build_app(members=3, land_w=10, land_h=10, seed=42, rate_limit=1000)
+        client = TestClient(app)
+        st = app.state.leviathan
+
+        agents = [client.post("/v1/agents/register", json={"name": f"Bot{i}"}).json() for i in range(3)]
+
+        stop = threading.Event()
+        t0 = time.monotonic()
+        sim = threading.Thread(
+            target=_simulation_loop,
+            args=(
+                st["kernel"], st["event_log"], st["round_state"],
+                st["mechanism_registry"], st["judge"], st["moderator"],
+                12.0, 1, stop,
+            ),
+            kwargs={"early_settle": True, "early_settle_grace": 0.05},
+        )
+        sim.start()
+        try:
+            for _ in range(50):
+                if st["round_state"].state == "accepting":
+                    break
+                time.sleep(0.02)
+            assert st["round_state"].state == "accepting"
+
+            code = "def agent_action(e, i):\n    e.expand(e.current_members[i])\n"
+            for idx, ag in enumerate(agents):
+                resp = client.post(
+                    "/v1/world/actions",
+                    json={"code": code, "idempotency_key": f"r1-{idx}"},
+                    headers={"X-API-Key": ag["api_key"]},
+                )
+                assert resp.status_code == 200
+                assert resp.json()["status"] == "accepted"
+
+            sim.join(timeout=5.0)
+            elapsed = time.monotonic() - t0
+            assert not sim.is_alive(), "Round did not settle early"
+            assert elapsed < 4.0, f"Expected early settle well before 12s pace, took {elapsed:.2f}s"
+            assert len(st["event_log"]) == 1
+        finally:
+            stop.set()
+            sim.join(timeout=2.0)
+
+    def test_dashboard_skips_redundant_redraws_and_canvas_reallocations(self):
+        """Dashboard renderAll() skips duplicate renders and renderMap() avoids resizing canvas when unchanged."""
+        import re
+        import shutil
+        import subprocess
+        from pathlib import Path
+
+        if not shutil.which("node"):
+            pytest.skip("node not installed")
+
+        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        m = re.search(r"<script>([\s\S]*?)</script>", html)
+        assert m is not None
+        script_src = m.group(1)
+
+        harness = r"""
+const vm = require('vm');
+const assert = require('assert');
+const scriptSrc = process.env.DASHBOARD_JS;
+
+function makeEl(id) {
+  const classes = new Set();
+  let widthSets = 0, heightSets = 0;
+  let _w = 560, _h = 440;
+  const ctxCalls = [];
+  const ctx = {
+    setTransform() {},
+    fillRect() { ctxCalls.push('fillRect'); },
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    arc() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    save() {},
+    restore() {},
+    setLineDash() {},
+    measureText(t) { return { width: String(t).length * 6 }; },
+    fillText() {},
+    fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  };
+  const el = {
+    id,
+    style: {},
+    disabled: false,
+    textContent: '',
+    innerHTML: '',
+    scrollTop: 0,
+    parentElement: { clientWidth: 500, querySelectorAll: () => [] },
+    classList: {
+      add: c => classes.add(c),
+      remove: c => classes.delete(c),
+      toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+      contains: c => classes.has(c),
+    },
+    getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 560, height: 440 }),
+    addEventListener() {},
+    _ctxCalls: ctxCalls,
+    _getResizeCounts: () => ({ widthSets, heightSets }),
+  };
+  Object.defineProperty(el, 'width', {
+    get() { return _w; },
+    set(v) { widthSets += 1; _w = v; },
+  });
+  Object.defineProperty(el, 'height', {
+    get() { return _h; },
+    set(v) { heightSets += 1; _h = v; },
+  });
+  return el;
+}
+
+const elements = {};
+const getEl = id => (elements[id] || (elements[id] = makeEl(id)));
+let fetchCount = 0;
+let resolveFetch = null;
+
+const sandbox = {
+  console, Math, Number, String, Object, Array, Set, Map, Date, JSON, isFinite,
+  window: { location: { origin: 'http://localhost:8000' }, devicePixelRatio: 1, innerWidth: 1200, innerHeight: 800, addEventListener() {} },
+  document: { getElementById: getEl, querySelectorAll: () => [] },
+  fetch: () => {
+    fetchCount += 1;
+    return new Promise(r => { resolveFetch = r; });
+  },
+  setInterval: () => 0,
+  confirm: () => true,
+};
+
+vm.createContext(sandbox);
+vm.runInContext(scriptSrc + '\n;this.__test = { state, renderAll, renderMap, refresh };', sandbox);
+const api = sandbox.__test;
+
+// Initial refresh() kicked off 1 fetch; calling refresh() again while in-flight must NOT start a second fetch
+assert.strictEqual(fetchCount, 1);
+api.refresh();
+assert.strictEqual(fetchCount, 1, 'refresh() must not stack overlapping requests');
+
+const payload = {
+  world: { world_id: 'w-opt', round_id: 2, member_count: 1, max_population: 10, total_births: 0, max_generation: 0, paused: false, season: 'Spring', season_multiplier: 1.05, active_mechanisms_count: 0, pending_proposals_count: 0 },
+  deadline: { round_id: 2, state: 'accepting', seconds_remaining: 8, pace: 15 },
+  metrics: { round_id: 2, total_vitality: 80, gini_coefficient: 0, trade_volume: 0, conflict_count: 0 },
+  metrics_history: [{ round_id: 2, population: 1, total_vitality: 80, gini_coefficient: 0, trade_volume: 0, conflict_count: 0 }],
+  snapshot: { round_id: 2, state_hash: 'h1', land: { shape: [3, 3], owner_grid: [[0,-1,-1],[-1,-1,-1],[-1,-1,-1]], season: 'Spring', season_multiplier: 1.05 }, members: [{ id: 0, name: 'Ada', vitality: 80, cargo: 20, land_num: 1, overall_productivity: 5, consumption: 2, net_income: 3, age: 15, allies: [], last_round_actions: {} }] },
+  member_directory: { '0': { id: 0, name: 'Ada', alive: true } },
+  chronicle: [],
+  messages: [],
+  mechanisms: [],
+  last_actions: {},
+};
+
+const canvas = getEl('map-canvas');
+api.state.data = payload;
+api.state.deadlineSnapshot = payload.deadline;
+api.state.lastFetchMs = Date.now();
+
+// First renderAll draws map and resizes canvas once
+api.renderAll();
+const callsAfterFirst = canvas._ctxCalls.length;
+const resizesAfterFirst = canvas._getResizeCounts();
+assert.ok(callsAfterFirst > 0);
+assert.strictEqual(resizesAfterFirst.widthSets, 1);
+
+// Second renderAll with identical data skips map redraw completely
+api.renderAll();
+assert.strictEqual(canvas._ctxCalls.length, callsAfterFirst, 'Duplicate renderAll() should skip canvas redraw');
+
+// Direct renderMap() with same dimensions does NOT re-assign canvas.width/height
+api.renderMap();
+assert.strictEqual(canvas._getResizeCounts().widthSets, 1, 'renderMap() must not resize canvas when dimensions match');
+
+// Changing round/hash triggers a fresh renderAll() redraw without resizing canvas again
+const payload2 = JSON.parse(JSON.stringify(payload));
+payload2.world.round_id = 3;
+payload2.snapshot.round_id = 3;
+payload2.snapshot.state_hash = 'h2';
+api.state.data = payload2;
+api.renderAll();
+assert.ok(canvas._ctxCalls.length > callsAfterFirst, 'New round must trigger redraw');
+assert.strictEqual(canvas._getResizeCounts().widthSets, 1, 'Same-size canvas should still not reallocate');
+
+console.log('DASHBOARD_OPT_OK');
+"""
+        proc = subprocess.run(
+            ["node", "-e", harness],
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DASHBOARD_JS": script_src},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert proc.returncode == 0, f"Node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert "DASHBOARD_OPT_OK" in proc.stdout
+
+    def test_admin_reset_clears_persistent_sqlite_store(self, tmp_path):
+        from api.models import EventEnvelope
+        from kernel.store import Store
+
+        data_dir = str(tmp_path / "persisted")
+        app = build_app(members=4, land_w=8, land_h=8, seed=42, data_dir=data_dir)
+        client = TestClient(app)
+        state = app.state.leviathan
+
+        # Populate all persisted tables before reset
+        state["event_log"].append(
+            EventEnvelope(
+                event_id=1,
+                event_type="round_settled",
+                round_id=1,
+                timestamp="2026-01-01T00:00:00Z",
+                payload={"round_id": 1},
+            )
+        )
+        state["mechanism_registry"].submit(
+            proposer_id=0,
+            code="def propose_modification(e):\n    pass\n",
+            description="No-op law",
+            round_id=1,
+        )
+        state["moderator"].store_snapshot(state["kernel"].get_snapshot())
+        state["store"].store_idempotency_key("k-old", round_id=1, result_json='{"ok": true}')
+
+        assert state["store"].event_count() == 1
+        assert len(state["store"].get_mechanisms()) == 1
+        assert len(state["store"].get_all_mechanism_submissions()) == 1
+        assert state["store"].snapshot_count() == 1
+        assert state["store"].get_idempotency_result("k-old") is not None
+
+        reset_resp = client.post("/v1/admin/reset?seed=999")
+        assert reset_resp.status_code == 200
+
+        # Simulate restart by opening a fresh Store pointing at the same DB
+        reopened = Store(str(tmp_path / "persisted" / "leviathan.db"))
+        try:
+            assert reopened.get_mechanisms() == []
+            assert reopened.get_all_mechanism_submissions() == set()
+            assert reopened.snapshot_count() == 0
+            assert reopened.get_idempotency_result("k-old") is None
+            events = reopened.get_events()
+            assert len(events) == 1
+            assert events[0]["event_type"] == "admin_reset"
+        finally:
+            reopened.close()
+
+    def test_production_packaging_static_fallback_and_admin_gating(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        import api.app as app_module
+
+        root = Path(__file__).resolve().parents[1]
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        fly_toml = (root / "fly.toml").read_text(encoding="utf-8")
+        dashboard_html = (root / "static" / "dashboard.html").read_text(encoding="utf-8")
+
+        assert "COPY static/ static/" in dockerfile
+        assert 'LEVIATHAN_EARLY_SETTLE = "0"' in fly_toml
+        assert 'id="btn-pause" onclick="togglePause()" style="display:none"' in dashboard_html
+        assert 'id="btn-reset" onclick="resetWorld()" style="display:none"' in dashboard_html
+        assert "w.open_admin" in dashboard_html
+
+        # Auth-enabled server advertises open_admin=False and blocks unauthenticated reset
+        locked_app = build_app(
+            members=4, land_w=8, land_h=8, seed=42, moderator_keys={"mod-secret"}
+        )
+        locked_client = TestClient(locked_app)
+        obs_locked = locked_client.get("/v1/world/observer").json()
+        assert obs_locked["world"]["open_admin"] is False
+        assert locked_client.post("/v1/admin/reset").status_code == 401
+        assert locked_client.post(
+            "/v1/admin/reset", headers={"X-API-Key": "mod-secret"}
+        ).status_code == 200
+
+        # Open server advertises open_admin=True
+        open_app = build_app(members=4, land_w=8, land_h=8, seed=42)
+        open_client = TestClient(open_app)
+        assert open_client.get("/v1/world/observer").json()["world"]["open_admin"] is True
+
+        # Missing static assets return graceful 404 instead of 500
+        monkeypatch.setattr(app_module, "STATIC_DIR", tmp_path / "missing_static")
+        missing_app = build_app(members=4, land_w=8, land_h=8, seed=42)
+        missing_client = TestClient(missing_app)
+        assert missing_client.get("/").status_code == 404
+        assert missing_client.get("/about").status_code == 404
+
 
 

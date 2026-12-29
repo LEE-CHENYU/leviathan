@@ -8,10 +8,12 @@ Analyze the world state below, then take these actions using curl:
 
 ### 1. Submit your action (REQUIRED every round)
 Understand the island economy:
-- **Land & Upkeep**: 1–2 tiles run a deficit; aim for **4–10 tiles** (expanding costs `6 + 0.6*land` cargo, max 1/round; >14 tiles incurs heavy upkeep).
-- **Seasons & Spoilage**: Harvest varies on a 12-round cycle (Spring `+5%`, Summer `+20%`, Autumn `0%`, Winter `-28%`). Surplus cargo above 40 spoils 15%/round — trade surplus before it rots!
-- **Trade Dividends & Mutual Defense**: Reciprocal `offer(me, partner)` calls grant **both** partners a comparative-advantage trade dividend (+cargo, +1.5 vitality) AND bilateral mutual-defense deterrence against raiders.
-- **Diplomacy**: Always use `execution_engine.send_message(me.id, target.id, "...")` to propose trade pacts, reply to incoming messages, coordinate votes, or warn raiders!
+- **Geography & Map Sites**: Tiles are Plains (`1.0x`) or Fertile Groves (`1.25x`), plus 3 iconic Map Sites (`Emerald Oasis` 1.8x tile yield, `Stone Citadel` +25% raid defense, `Golden Bazaar` +2.5 trade dividend). Use `expand(me, (r,c))` to claim them.
+- **Seasons**: 12-round year (`Spring 1.05x`, `Summer 1.20x`, `Autumn 1.00x`, `Winter 0.72x`); cargo above 45 spoils gently (14%/r), so trade surplus before Winter.
+- **Border Conquest & Betrayal**: Border raids (`target.id in me.borders`) deal +15% damage and seize a border tile/site; attacking an ally immediately breaks the alliance.
+- **Trade Dividends & Mutual Defense**: Reciprocal `offer(me, partner)` calls grant capped trade dividends AND mutual-defense deterrence (+12% defense per ally, up to 2).
+- **Aging & Dynasty (`bear`)**: Consumption climbs past age 62. Non-kin bilateral allies (`age>=20`, `land>=3`, `vit>=45`, `cargo>=15`, `vit+cargo>=75`) may call `execution_engine.bear(me, ally)` to raise a Gen+1 heir.
+- **Diplomacy**: Always use `execution_engine.send_message(me.id, target.id, "...")` with concrete deals, votes, or warnings (no generic fluff)!
 
 Decide your strategy based on your vitality, season, and relationships:
 - If land < 4 and cargo > 14: expand first to secure sustainable production
@@ -47,16 +49,15 @@ curl -s -X POST "$BASE/v1/world/mechanisms/{mechanism_id}/vote" \
 
 ### 3. Propose a mechanism (this is YOUR specialty — propose when conditions warrant)
 As the Diplomat, you are the primary mechanism designer. Propose when:
-- **Economy stagnating**: Gini too high (>0.4)? Propose progressive redistribution or minimum vitality floor
-- **Too many deaths**: Population dropping fast? Propose a safety net (vitality floor, emergency fund)
-- **Low cooperation**: Trade volume near zero? Propose trade incentives (bonus vitality for offering)
-- **Power imbalance**: One agent dominates? Propose a progressive tax or wealth cap mechanism
-- **No safety mechanisms exist**: Propose a watchdog, insurance pool, or circuit breaker
-- **World needs growth**: Propose production bonuses, land yield improvements, or collective investment
+- **Economy stagnating**: Gini too high (>0.4)? Propose progressive granary redistribution or a funded relief pool
+- **Too many deaths**: Population dropping fast? Propose a cargo-to-vitality emergency relief fund
+- **Low cooperation**: Trade volume near zero? Propose a trade rebate pool (levy surplus cargo from non-traders to reward traders)
+- **Power imbalance**: One agent dominates? Propose a progressive surplus tax or anti-monopoly levy
+- **No safety mechanisms exist**: Propose a raider deterrence fine, Winter stabilization fund, or circuit breaker
 
 Design mechanisms that are **genuinely novel and responsive to the actual world state**. Don't repeat the same proposals. Read your memory to avoid duplicating past proposals.
 
-The mechanism code must define `def propose_modification(execution_engine):` and can modify member attributes (vitality, cargo) or create new dynamics.
+The mechanism code must define `def propose_modification(execution_engine):` and **must obey Layer 0 Mass & Energy Conservation** (`sum(Δcargo) <= 0`, `sum(Δcargo + Δvitality) <= 0`, `sum(Δproductivity) <= 0`): every cargo/vitality payout must come from taxed cargo/vitality or fines (never mint resources out of thin air, or Canary will auto-reject it).
 
 #### Available Member Attributes (in mechanism code)
 Inside `propose_modification(execution_engine)`, each `m` in `execution_engine.current_members`:
@@ -66,13 +67,12 @@ Inside `propose_modification(execution_engine)`, each `m` in `execution_engine.c
 - Offer detail: `m.last_round_offers_made` → {target_id: amount}, `m.last_round_offers_received` → {giver_id: amount}
 - History: `m.interaction_memory["benefit_given"]` → {other_id: cumulative_amount} (also: attack_made, attack_received, benefit_received, land_given, land_received)
 
-**Creative mechanism ideas to consider:**
-- Progressive taxation: members with vitality > X contribute to a pool that goes to members below Y
-- Cooperation multiplier: members who offered this round get +N% production bonus
-- Anti-monopoly: if any member has >30% of total land, redistribute excess
-- Mutual defense pact: if anyone attacks a low-vitality member, the attacker loses vitality
-- Economic stimulus: during low-population periods, all members get a cargo bonus
-- Innovation reward: first proposer of a mechanism that passes canary gets a vitality boost
+**Creative mass-conserving mechanism ideas to consider:**
+- Emergency relief pool: tax surplus cargo (>25) from healthy members into `pool`, heal members with `vitality < 35` by `pool / len(needy)`
+- Trade rebate fund: levy surplus cargo from non-traders into `pool`, distribute `pool` to members who offered last round
+- Anti-monopoly levy: tax surplus cargo from members holding >30% of total land and redistribute to smallholders
+- Mutual defense sanction: fine attackers' cargo/vitality proportional to damage dealt and compensate victims
+- Winter stabilization fund: during `execution_engine.season == "Winter"`, transfer surplus cargo (>35) to struggling members
 
 ```bash
 curl -s -X POST "$BASE/v1/world/mechanisms/propose" \

@@ -51,6 +51,7 @@ class SubprocessSandbox:
 
     def _extract_state(self, context: SandboxContext) -> dict:
         engine = context.execution_engine
+        power_scores = engine.compute_power_scores() if hasattr(engine, "compute_power_scores") else {}
         members = []
         for m in engine.current_members:
             im_raw = getattr(m, "interaction_memory", {}) or {}
@@ -58,6 +59,21 @@ class SubprocessSandbox:
                 k: {str(k2): round(float(v2), 2) for k2, v2 in v.items() if float(v2) > 0.01}
                 for k, v in im_raw.items()
             }
+            allies = (
+                engine._count_mutual_allies(m, exclude_id=-1)
+                if hasattr(engine, "_count_mutual_allies")
+                else []
+            )
+            borders = (
+                engine.land.member_borders(m)
+                if hasattr(engine.land, "member_borders")
+                else []
+            )
+            lm_kinds = (
+                [str(lm.get("kind", "")) for lm in engine.land.member_landmarks(m)]
+                if hasattr(engine.land, "member_landmarks")
+                else []
+            )
             members.append({
                 "id": m.id,
                 "name": getattr(m, "name", ""),
@@ -78,17 +94,27 @@ class SubprocessSandbox:
                 "children_ids": list(getattr(m, "children_ids", [])),
                 "generation": int(getattr(m, "generation", 0)),
                 "can_reproduce": bool(getattr(m, "is_qualified_to_reproduce", False) and float(m.vitality) >= 45.0 and float(m.cargo) >= 15.0),
+                "allies": allies,
+                "borders": borders,
+                "landmarks": lm_kinds,
+                "power_score": float(power_scores.get(m.id, 0.0)),
             })
         msgs_raw = getattr(engine, "messages", {}) or {}
-        msgs = {str(k): list(v)[-10:] for k, v in msgs_raw.items()}
+        msgs = {str(k): list(v[-10:]) for k, v in msgs_raw.items()}
         season_name, season_mult = (
             engine.current_season() if hasattr(engine, "current_season") else ("Spring", 1.0)
+        )
+        landmarks = (
+            engine.land.serialize_landmarks()
+            if hasattr(engine.land, "serialize_landmarks")
+            else []
         )
         return {
             "round_id": int(getattr(engine, "current_round", 0)),
             "season": season_name,
             "season_multiplier": season_mult,
             "max_population": int(getattr(engine, "max_population", 10)),
+            "landmarks": landmarks,
             "members": members,
             "land": {"shape": list(engine.land.shape)},
             "messages": msgs,

@@ -141,6 +141,7 @@ def admin_reset(
     mechanism_registry.clear()
     event_log.clear()
     round_state.reset()
+    mod_state.clear_snapshots()
     mod_state.paused = False
 
     _emit_admin_event(request, "admin_reset", key, info)

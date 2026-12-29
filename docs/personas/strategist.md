@@ -131,6 +131,7 @@ def vote(headers):
             canary = m.get("canary_report") or m.get("canary_result") or {}
             v = True
             if canary.get("execution_error"): v = False
+            elif canary.get("conservation_violated"): v = False
             elif canary.get("agents_died"): v = False
             elif (canary.get("vitality_change_pct") or 0) < -15: v = False
             requests.post(f"{BASE}/v1/world/mechanisms/{mid}/vote", headers=headers,
@@ -145,26 +146,60 @@ def propose(headers, round_id, me, members, metrics):
     my_rank = next((i for i, m in enumerate(rank) if m["id"] == me["id"]), 99)
 
     if my_rank < 3:
-        # Top 3: lock in advantage with production bonus scaling with land
-        desc = "Production scaling: members gain cargo proportional to land holdings"
+        # Top 3: fund active expanders/traders via levy on idle cargo hoards (mass-conserving)
+        desc = "Enterprise rebate: tax idle surplus cargo (>30) to reward expanding and trading members"
         code = """def propose_modification(execution_engine):
+    pool, active = 0.0, []
     for m in execution_engine.current_members:
-        m.cargo = m.cargo + m.land_num * 1.0
+        acts = m.last_round_actions
+        if acts.get('expand', 0) > 0 or acts.get('offer', 0) > 0:
+            active.append(m)
+        elif m.cargo > 30.0:
+            levy = min(m.cargo, min(5.0, (m.cargo - 30.0) * 0.12))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and active:
+        share = pool / len(active)
+        for m in active:
+            m.cargo += share
 """
     elif my_rank > len(members) * 0.6:
-        # Bottom 40%: propose equalizer
-        desc = "Vitality stabilizer: members below 30 vitality get +3 from collective growth"
+        # Bottom 40%: propose conserved cargo-to-vitality relief fund
+        desc = "Vitality stabilizer: convert surplus cargo (>30) from healthy members to heal members below 35 vitality"
         code = """def propose_modification(execution_engine):
+    pool, needy = 0.0, []
     for m in execution_engine.current_members:
-        if m.vitality < 30:
-            m.vitality = min(m.vitality + 3.0, 35.0)
+        if m.vitality < 35.0:
+            needy.append(m)
+        elif m.cargo > 30.0 and m.vitality > 55.0:
+            levy = min(m.cargo, min(4.0, (m.cargo - 30.0) * 0.15))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and needy:
+        share = pool / len(needy)
+        for m in needy:
+            m.vitality = min(100.0, m.vitality + share)
 """
     elif gini > 0.35:
-        # High inequality: propose moderate correction
-        desc = "Growth dividend: all members receive +1 cargo per round for economic stability"
+        # High inequality: progressive granary redistribution (mass-conserving)
+        desc = "Progressive granary tax: transfer excess cargo above average to below-average members"
         code = """def propose_modification(execution_engine):
-    for m in execution_engine.current_members:
-        m.cargo = m.cargo + 1.0
+    members = execution_engine.current_members
+    if len(members) < 2:
+        return
+    avg_cargo = sum(m.cargo for m in members) / len(members)
+    pool, low = 0.0, []
+    for m in members:
+        if m.cargo > avg_cargo + 5.0:
+            levy = min(m.cargo, min(6.0, (m.cargo - avg_cargo) * 0.10))
+            m.cargo -= levy
+            pool += levy
+        elif m.cargo < avg_cargo:
+            low.append(m)
+    if pool > 0.0 and low:
+        share = pool / len(low)
+        for m in low:
+            m.cargo += share
 """
     else:
         return  # no clear strategic opportunity

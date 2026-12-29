@@ -19,11 +19,11 @@ class Member():
     _PRODUCE_ELASTICITY = 0.42                          # 生产力弹性，生产力随土地增长而增加的幂
     _STD_LAND = 4                                       # 土地标准，在这个土地时，每轮的产量等于productivity
     _MAX_VITALITY = 100
-    _MAX_RECOVERY_PER_ROUND = 12.0                      # 每轮用食物恢复生命上限（战斗创伤会持续数轮）
-    _GRANARY_SAFE_CARGO = 40.0                          # 免腐败粮仓容量
-    _CARGO_SPOILAGE_RATE = 0.15                         # 超出粮仓容量的每轮腐败率
-    _LAND_UPKEEP_FREE_TILES = 3                         # 免维护土地数
-    _LAND_UPKEEP_PER_TILE = 0.72                        # 超出后每块领地的管理/维护成本（防止无脑扩张）
+    _MAX_RECOVERY_PER_ROUND = 8.0                       # 每轮用食物恢复生命上限（战斗创伤会持续数轮）
+    _GRANARY_SAFE_CARGO = 45.0                          # 免腐败粮仓容量
+    _CARGO_SPOILAGE_RATE = 0.14                         # 超出粮仓容量的每轮腐败率
+    _LAND_UPKEEP_FREE_TILES = 4                         # 免维护土地数
+    _LAND_UPKEEP_PER_TILE = 0.60                        # 超出后每块领地的管理/维护成本（防止无脑扩张）
 
     # 决策
     _CARGO_SCALE = 0.02                                 # 在计算决策函数时，cargo的缩放量
@@ -31,14 +31,14 @@ class Member():
     _MAX_NEIGHBOR = 4                                   # 邻居数量最大值
     _DECISION_BACKEND = "gpt3.5"                        # 决策函数的后端(inner product, geminim, gpt3.5)
 
-    # 初始值 (young/prime founders with meaningful variation but no Round-1 instant death)
-    _INIT_MIN_VIT, _INIT_MAX_VIT = 55, 85             # 初始血量
-    _INIT_MIN_CARGO, _INIT_MAX_CARGO = 28, 60         # 初始食物存储
-    _INIT_MIN_AGE, _INIT_MAX_AGE = 12, 30             # 初始年龄
-    _CHILD_VITALITY = 50                                # 出生时血量
+    # 初始值 (young/prime founders with meaningful variation and safe opening buffer)
+    _INIT_MIN_VIT, _INIT_MAX_VIT = 60, 88             # 初始血量
+    _INIT_MIN_CARGO, _INIT_MAX_CARGO = 30, 58         # 初始食物存储
+    _INIT_MIN_AGE, _INIT_MAX_AGE = 12, 28             # 初始年龄
+    _CHILD_VITALITY = 46                                # 出生时血量
 
-    # 消耗相关计算参数 (base 12 requires ~3 tiles to break even; aging ramps from 62 to 125)
-    _CONSUMPTION_BASE = 12                              # 基础消耗量
+    # 消耗相关计算参数 (base 11.5 requires ~3 tiles to break even; aging ramps from 62 to 125)
+    _CONSUMPTION_BASE = 11.5                            # 基础消耗量
     _MAX_AGE = 125                                      # 理论年龄最大值（消耗值等于最大生命值的年龄）
     _COMSUMPTION_CLIMBING_AGE = int(0.5 * _MAX_AGE)     # 消耗量开始显著增长的年龄 (62)
     __AGING_EXPOENT = np.log(_MAX_VITALITY - _CONSUMPTION_BASE) / (_MAX_AGE - _COMSUMPTION_CLIMBING_AGE)
@@ -50,7 +50,7 @@ class Member():
     _MIN_OFFER = 5                                      # 给予最小值
 
     # 生育
-    _MIN_REPRODUCE_AGE = int(0.18 * _MAX_AGE)           # 最小年龄
+    _MIN_REPRODUCE_AGE = 20                             # 最小生育年龄
     _LAND_HERITAGE = np.ceil(_STD_LAND / 2).astype(int) # 生育给予的土地数量
 
     # 决策参数的名字
@@ -148,6 +148,7 @@ class Member():
         # 领地
         self.owned_land: List[Tuple[int, int]] = []
         self.land_num = 0
+        self.avg_tile_fertility: float = 1.0
 
         self.current_clear_list = []
         self.current_self_blocked_list = []
@@ -167,6 +168,12 @@ class Member():
         self.last_round_offers_made = {}     # {target_id: amount}
         self.last_round_offers_received = {}   # {giver_id: amount}
 
+        # Strategic snapshot mirrors (kept in sync by Island for direct mechanism/canary access)
+        self.allies: List[int] = []
+        self.borders: List[int] = []
+        self.landmarks: List[str] = []
+        self.power_score: float = 0.0
+
         # Cumulative interaction memory (decay-weighted)
         self.interaction_memory = {
             "attack_received": defaultdict(float),
@@ -176,6 +183,20 @@ class Member():
             "land_received": defaultdict(float),
             "land_given": defaultdict(float),
         }
+
+    @property
+    def land(self) -> int:
+        """Convenience alias for land_num (matches MemberProxy)."""
+        return self.land_num
+
+    @property
+    def vit(self) -> float:
+        """Convenience alias for vitality (matches MemberProxy)."""
+        return self.vitality
+
+    @vit.setter
+    def vit(self, value: float) -> None:
+        self.vitality = float(value)
 
     def __str__(self):
         """重载print函数表示"""
@@ -188,6 +209,19 @@ class Member():
     def record_interaction(self, kind: str, other_id: int, value: float) -> None:
         if kind in self.interaction_memory:
             self.interaction_memory[kind][other_id] += value
+
+    def decay_interaction_memory(self, factor: float = 0.96) -> None:
+        """Gently decay cumulative interaction memory each round so earned alliances persist for ~15-25 rounds."""
+        for kind, mapping in self.interaction_memory.items():
+            to_drop = []
+            for other_id, val in list(mapping.items()):
+                nv = float(val) * factor
+                if nv < 0.25:
+                    to_drop.append(other_id)
+                else:
+                    mapping[other_id] = nv
+            for k in to_drop:
+                del mapping[k]
 
 # ##############################################################################
 # ##################################### 状态 ####################################
@@ -218,8 +252,10 @@ class Member():
 
     @property
     def consumption(self) -> float:
-        """每轮消耗量 (base upkeep + territory governance overhead + aging)"""
-        land_upkeep = Member._LAND_UPKEEP_PER_TILE * max(0, int(self.land_num) - Member._LAND_UPKEEP_FREE_TILES)
+        """每轮消耗量 (base upkeep + territory governance overhead + gentle imperial overstretch + aging)"""
+        excess_tiles = max(0, int(self.land_num) - Member._LAND_UPKEEP_FREE_TILES)
+        overstretch = max(0, int(self.land_num) - 12)
+        land_upkeep = Member._LAND_UPKEEP_PER_TILE * excess_tiles + 0.06 * (overstretch ** 2)
         amount = (
             Member._CONSUMPTION_BASE
             + land_upkeep
@@ -230,9 +266,12 @@ class Member():
     @property
     def overall_productivity(self) -> float:
         """
-        基于土地的总产量
+        基于土地与地形肥力的总产量
         """
-        return self.productivity * (self.land_num / Member._STD_LAND)**Member._PRODUCE_ELASTICITY
+        if self.land_num <= 0:
+            return 0.0
+        fert = float(getattr(self, "avg_tile_fertility", 1.0))
+        return self.productivity * ((self.land_num / Member._STD_LAND) ** Member._PRODUCE_ELASTICITY) * fert
 
     def autopsy(self) -> bool:
         """验尸，在Member类中结算死亡，返回是否死亡"""
@@ -288,13 +327,14 @@ class Member():
         self.cargo += yield_amount
         return yield_amount
 
-    def spoil_surplus(self) -> float:
+    def spoil_surplus(self, safe_cap: Optional[float] = None) -> float:
         """Perishable surplus food above granary capacity decays gently each round."""
-        excess = float(self.cargo) - Member._GRANARY_SAFE_CARGO
+        cap = float(Member._GRANARY_SAFE_CARGO if safe_cap is None else safe_cap)
+        excess = float(self.cargo) - cap
         if excess <= 0:
             return 0.0
         lost = excess * Member._CARGO_SPOILAGE_RATE
-        self.cargo = max(Member._GRANARY_SAFE_CARGO, float(self.cargo) - lost)
+        self.cargo = max(cap, float(self.cargo) - lost)
         return lost
 
     def consume(self) -> float:

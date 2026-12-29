@@ -123,7 +123,8 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
         agents_list.append(info)
         agent_by_member[rec.member_id] = info
 
-    # Enrich living snapshot members with registered persona name & description
+    # Enrich living snapshot members with registered persona name, description, stance & plan note
+    last_actions_map = kernel.get_last_submitted_actions()
     for m in snap_dict["members"]:
         ag = agent_by_member.get(m["id"])
         if ag:
@@ -132,6 +133,9 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
         else:
             m["agent_name"] = None
             m["agent_description"] = ""
+        la = last_actions_map.get(m["id"]) or {}
+        m["stance"] = la.get("stance", "")
+        m["plan_note"] = la.get("plan_note", "")
 
     # Complete member directory (living + dead) so chronicles resolve names, colors & family lineage
     living_ids = {m["id"] for m in snap_dict["members"]}
@@ -167,19 +171,35 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
         latest_metrics = {"round_id": snapshot.round_id, **compute_round_metrics(members=snap_dict["members"])}
 
     metrics_history: List[Dict[str, Any]] = []
-    for ev in event_log:
-        if ev.event_type == "round_settled":
-            rm = ev.payload.get("round_metrics", {})
-            if rm:
-                metrics_history.append({"round_id": ev.round_id, **rm})
-    metrics_history = metrics_history[-history_limit:]
+    if hasattr(event_log, "recent"):
+        recent_settled = event_log.recent(history_limit, event_type="round_settled")
+    else:
+        recent_settled = [ev for ev in event_log if ev.event_type == "round_settled"][-history_limit:]
+    for ev in recent_settled:
+        rm = ev.payload.get("round_metrics", {})
+        if rm:
+            metrics_history.append({"round_id": ev.round_id, **rm})
 
-    # Mechanisms with vote tallies & canary reports
+    # Mechanisms with vote tallies, impact stats & compact canary reports
     living_count = len(snap_dict["members"])
     majority = (living_count // 2) + 1 if living_count > 0 else 1
+    all_mech_recs = mechanism_registry.get_all()
+    live_mechs = [r for r in all_mech_recs if r.status not in ("rejected", "superseded")]
+    terminal_mechs = [r for r in all_mech_recs if r.status in ("rejected", "superseded")][-12:]
+    selected_mechs = live_mechs + terminal_mechs
+    selected_mechs.sort(key=lambda r: (r.submitted_round, r.mechanism_id))
+
     mechanisms: List[Dict[str, Any]] = []
-    for rec in mechanism_registry.get_all():
+    for rec in selected_mechs:
         votes = rec.votes or {}
+        yes_w = sum(1 for v in votes.values() if v)
+        no_w = sum(1 for v in votes.values() if not v)
+        compact_canary = None
+        if isinstance(rec.canary_report, dict):
+            compact_canary = {
+                k: v for k, v in rec.canary_report.items()
+                if k not in ("snapshot_before", "snapshot_after")
+            }
         mechanisms.append({
             "mechanism_id": rec.mechanism_id,
             "proposer_id": rec.proposer_id,
@@ -190,15 +210,26 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
             "judged_round": rec.judged_round,
             "judge_reason": rec.judge_reason,
             "activated_round": rec.activated_round,
-            "canary_report": rec.canary_report,
+            "canary_report": compact_canary,
             "votes": {str(k): bool(v) for k, v in votes.items()},
-            "votes_yes": sum(1 for v in votes.values() if v),
-            "votes_no": sum(1 for v in votes.values() if not v),
+            "votes_yes": yes_w,
+            "votes_no": no_w,
             "vote_threshold": majority,
+            "impact": {
+                "times_triggered": int(getattr(rec, "times_triggered", 0)),
+                "total_cargo_shifted": float(getattr(rec, "total_cargo_shifted", 0.0)),
+                "total_vitality_shifted": float(getattr(rec, "total_vitality_shifted", 0.0)),
+                "last_triggered_round": getattr(rec, "last_triggered_round", None),
+            },
         })
 
     season_name = snap_dict["land"].get("season", "Spring")
     season_mult = snap_dict["land"].get("season_multiplier", 1.0)
+    strategic_summary = (
+        kernel.get_strategic_summary()
+        if hasattr(kernel, "get_strategic_summary")
+        else {"power_ranking": [], "coalitions": [], "contested_borders": [], "round_headline": ""}
+    )
 
     chronicle = kernel.get_round_chronicles(limit=chronicle_limit)
     snapshot_round_ids = [c["round_id"] for c in chronicle]
@@ -234,13 +265,14 @@ def get_observer_state(request: Request, history_limit: int = 80, chronicle_limi
         "metrics": latest_metrics,
         "metrics_history": metrics_history,
         "snapshot": snap_dict,
+        "strategic_summary": strategic_summary,
         "agents": agents_list,
         "member_directory": member_directory,
         "chronicle": chronicle,
         "round_snapshots": round_snapshots,
         "messages": kernel.get_recent_messages(limit=50),
         "mechanisms": mechanisms,
-        "last_actions": {str(k): v for k, v in kernel.get_last_submitted_actions().items()},
+        "last_actions": {str(k): v for k, v in last_actions_map.items()},
     }
 
 
@@ -309,32 +341,35 @@ async def stream_events(request: Request, since_round: Optional[int] = None):
     event_log = request.app.state.leviathan["event_log"]
 
     async def event_generator():
-        cursor = 0
+        last_event_id = 0
         # Replay existing events that match the filter
-        for i, event in enumerate(event_log):
+        for event in list(event_log):
+            last_event_id = max(last_event_id, int(event.event_id))
             if since_round is not None and event.round_id <= since_round:
-                cursor = i + 1
                 continue
             yield {
                 "event": event.event_type,
                 "id": str(event.event_id),
                 "data": json.dumps(dataclasses.asdict(event), default=str),
             }
-            cursor = i + 1
 
-        # Stream new events as they arrive
+        # Stream new events as they arrive (safe across EventLog cache eviction)
         while True:
             await asyncio.sleep(1.0)
             if await request.is_disconnected():
                 break
-            current_len = len(event_log)
-            while cursor < current_len:
-                event = event_log[cursor]
+            if hasattr(event_log, "since_event_id"):
+                new_events = event_log.since_event_id(last_event_id)
+            else:
+                new_events = [e for e in event_log if int(e.event_id) > last_event_id]
+            for event in new_events:
+                last_event_id = max(last_event_id, int(event.event_id))
+                if since_round is not None and event.round_id <= since_round:
+                    continue
                 yield {
                     "event": event.event_type,
                     "id": str(event.event_id),
                     "data": json.dumps(dataclasses.asdict(event), default=str),
                 }
-                cursor += 1
 
     return EventSourceResponse(event_generator())

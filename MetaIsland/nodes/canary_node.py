@@ -119,11 +119,20 @@ class AgentReviewNode(ExecutionNode):
             # full voting system is active.
             canary_report = proposal.get("canary_report", {})
             has_error = canary_report.get("execution_error") is not None
+            conservation_violated = bool(canary_report.get("conservation_violated")) or (
+                "conservation_violation" in (canary_report.get("divergence_flags") or [])
+            )
             has_divergence = bool(canary_report.get("divergence_flags"))
 
             if has_error:
                 # Auto-reject proposals that failed canary
                 rejected.append({"proposal": proposal, "reason": "Canary execution error"})
+                continue
+
+            if conservation_violated:
+                # Auto-reject proposals that violate Layer 0 I-5 mass/energy conservation
+                c_reason = canary_report.get("conservation_reason") or "cannot create resources from nothing"
+                rejected.append({"proposal": proposal, "reason": f"Conservation violation: {c_reason}"})
                 continue
 
             if not votes:

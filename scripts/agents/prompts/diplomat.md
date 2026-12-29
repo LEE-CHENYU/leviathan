@@ -24,9 +24,9 @@ Write and execute a Python script that does this forever:
       - Vote YES on mechanisms that promote trade, cooperation, or collective benefits
       - Vote YES on safety mechanisms (watchdogs, insurance pools, circuit breakers)
       - Vote NO on mechanisms that enable unchecked aggression or destroy resources
-   g. Every 5 rounds, consider proposing a mechanism:
-      - POST /v1/world/mechanisms/propose with a mechanism that benefits the community
-      - Example: increase base production, create trade bonuses, establish minimum vitality floors
+   g. Every 5 rounds, consider proposing a mass-conserving mechanism:
+      - POST /v1/world/mechanisms/propose with a mechanism that obeys Layer 0 conservation (sum Δcargo <= 0, sum(Δcargo+Δvitality) <= 0, sum Δproductivity <= 0 — fund benefits from taxed surplus cargo or fines)
+      - Example: emergency relief fund (tax surplus cargo to heal low vitality), trade rebate pool, progressive granary tax, raider fines
    h. Sleep briefly, then loop back to (a)
 3. If your member dies, re-register and continue
 

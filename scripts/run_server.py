@@ -9,6 +9,7 @@ import signal
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import List, Optional, Set
 
@@ -70,11 +71,13 @@ def _simulation_loop(
     pace: float,
     max_rounds: int,
     stop_event: threading.Event,
+    early_settle: bool = False,
+    early_settle_grace: float = 0.35,
 ) -> None:
     """Background thread that advances the simulation.
 
     Each iteration runs one full round with a submission window:
-      begin_round -> open_submissions -> sleep(pace) ->
+      begin_round -> open_submissions -> wait(pace or all living submitted) ->
       close_submissions -> judge_proposals -> execute_mechanisms ->
       execute_actions -> settle_round -> append_event
 
@@ -99,14 +102,25 @@ def _simulation_loop(
             kernel.begin_round()
             round_state.open_submissions(round_id=kernel.round_id, pace=pace)
 
-            # Sleep for the submission window (poll every 0.25s so reset/stop reacts immediately)
-            deadline_remaining = pace
-            while deadline_remaining > 0 and not stop_event.is_set():
+            # Wait for the submission window (poll every 0.1s so reset/stop/early-settle reacts promptly)
+            deadline_mono = time.monotonic() + pace
+            all_submitted_at: Optional[float] = None
+            while not stop_event.is_set():
                 if getattr(round_state, "reset_generation", 0) != gen_before:
                     break
-                step = min(0.25, deadline_remaining)
+                now = time.monotonic()
+                remaining = deadline_mono - now
+                if remaining <= 0:
+                    break
+                if early_settle and hasattr(round_state, "submitted_member_ids"):
+                    living_ids = {m.id for m in kernel._execution.current_members}
+                    if living_ids and living_ids.issubset(round_state.submitted_member_ids()):
+                        if all_submitted_at is None:
+                            all_submitted_at = now
+                        if (now - all_submitted_at) >= early_settle_grace:
+                            break
+                step = min(0.1, remaining)
                 stop_event.wait(timeout=step)
-                deadline_remaining -= step
             if stop_event.is_set():
                 break
             if getattr(round_state, "reset_generation", 0) != gen_before:
@@ -146,12 +160,17 @@ def _simulation_loop(
                         "proposer_id": pp.member_id,
                         "description": matching_rec.description,
                         "canary_error": report.execution_error is not None,
+                        "conservation_violated": report.conservation_violated,
+                        "conservation_reason": report.conservation_reason,
                         "vitality_change_pct": round(report.vitality_change_pct, 1),
+                        "cargo_change_pct": round(report.cargo_change_pct, 1),
                     })
 
-            # ── Resolve votes on all pending mechanisms ──
+            # ── Resolve votes on all pending mechanisms (1 citizen = 1 vote) ──
             living_count = len(kernel._execution.current_members)
-            approved_recs, rejected_recs = mechanism_registry.resolve_votes(living_count, kernel.round_id)
+            approved_recs, rejected_recs = mechanism_registry.resolve_votes(
+                living_count, kernel.round_id
+            )
             mechanism_approvals = len(approved_recs)
 
             for rec in approved_recs + rejected_recs:
@@ -173,6 +192,7 @@ def _simulation_loop(
                     })
 
             # ── Activate newly approved mechanisms ──
+            from kernel.conservation import check_deltas_conservation, clamp_member_delta
             for rec in approved_recs:
                 try:
                     ctx = SandboxContext(
@@ -181,7 +201,32 @@ def _simulation_loop(
                     )
                     sandbox_result = sandbox.execute_mechanism_code(rec.code, ctx)
                     if sandbox_result.success:
-                        mechanism_registry.activate(rec.mechanism_id, kernel.round_id)
+                        # Defense-in-depth Layer 0 I-5 conservation check before activation
+                        clamped_deltas = []
+                        for d in (sandbox_result.member_deltas or []):
+                            m = kernel._find_member_by_id(d.get("member_id"))
+                            if m is None:
+                                continue
+                            _, _, _, adv, adc, adp = clamp_member_delta(
+                                float(m.vitality), float(m.cargo), float(m.productivity),
+                                float(d.get("vitality_delta", 0.0)),
+                                float(d.get("cargo_delta", 0.0)),
+                                float(d.get("productivity_delta", 0.0)),
+                            )
+                            clamped_deltas.append({
+                                "vitality_delta": adv,
+                                "cargo_delta": adc,
+                                "productivity_delta": adp,
+                            })
+                        cons_check = check_deltas_conservation(clamped_deltas)
+                        if cons_check.conserved:
+                            mechanism_registry.activate(rec.mechanism_id, kernel.round_id)
+                        else:
+                            mechanism_registry.mark_rejected(
+                                rec.mechanism_id,
+                                kernel.round_id,
+                                f"Conservation violation: {cons_check.reason}",
+                            )
                 except Exception:
                     logger.exception("Failed to validate newly approved mechanism %s", rec.mechanism_id)
 
@@ -199,7 +244,10 @@ def _simulation_loop(
                         if result.success:
                             applied = kernel.apply_intended_actions(result.intended_actions)
                             kernel.record_submitted_action(
-                                pa.member_id, pa.code, actions=result.intended_actions
+                                pa.member_id,
+                                pa.code,
+                                actions=result.intended_actions,
+                                results=applied,
                             )
                         else:
                             kernel.record_submitted_action(
@@ -221,16 +269,18 @@ def _simulation_loop(
                     mech_res = sandbox.execute_mechanism_code(rec.code, ctx)
                     if mech_res.success:
                         if mech_res.member_deltas:
-                            kernel.apply_mechanism_deltas(
+                            applied_deltas = kernel.apply_mechanism_deltas(
                                 mech_res.member_deltas,
                                 mechanism_id=rec.mechanism_id,
                                 description=rec.description,
                             )
+                            if applied_deltas and hasattr(mechanism_registry, "record_impact"):
+                                mechanism_registry.record_impact(rec.mechanism_id, kernel.round_id, applied_deltas)
                         if mech_res.intended_actions:
-                            # Allow safe non-lethal law actions (e.g. offer, message)
+                            # Allow safe non-mutating law announcements only (mass transfers go through conserved deltas)
                             safe_acts = [
                                 a for a in mech_res.intended_actions
-                                if a.get("action") in ("offer", "message")
+                                if a.get("action") == "message"
                             ]
                             if safe_acts:
                                 kernel.apply_intended_actions(safe_acts)
@@ -312,6 +362,12 @@ def main() -> None:
         default=_env("LEVIATHAN_DATA_DIR", ""),
         help="Stable data directory for persistent state (empty = ephemeral tmpdir)",
     )
+    parser.add_argument(
+        "--early-settle",
+        action=argparse.BooleanOptionalAction,
+        default=_env("LEVIATHAN_EARLY_SETTLE", "1").lower() not in ("0", "false", "no"),
+        help="Settle a round early once every living member has submitted an action (default: enabled)",
+    )
     args = parser.parse_args()
 
     land_w, land_h = args.land
@@ -344,6 +400,7 @@ def main() -> None:
     sim_thread = threading.Thread(
         target=_simulation_loop,
         args=(kernel, event_log, round_state, mechanism_registry, judge, moderator, args.pace, args.rounds, stop_event),
+        kwargs={"early_settle": args.early_settle},
         daemon=True,
         name="sim-loop",
     )

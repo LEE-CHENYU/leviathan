@@ -3,7 +3,7 @@
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 
 @dataclass
@@ -87,6 +87,11 @@ class RoundState:
     def get_pending_actions(self) -> List[PendingAction]:
         with self._lock:
             return list(self._pending)
+
+    def submitted_member_ids(self) -> Set[int]:
+        """Return distinct member IDs that have submitted an action this round."""
+        with self._lock:
+            return {pa.member_id for pa in self._pending}
 
     def seconds_remaining(self) -> float:
         with self._lock:

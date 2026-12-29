@@ -24,7 +24,7 @@ class Island():
     }
 
     _NEIGHBOR_SEARCH_RANGE = 1000
-    _REPRODUCE_REQUIREMENT = 80                             # 生育条件：双亲各自血量和仓库之和大于这个值
+    _REPRODUCE_REQUIREMENT = 75                             # 生育条件：双亲各自血量和仓库之和大于这个值
     _REPRODUCE_COOLDOWN = 8                                 # 生育冷却回合数
     assert _REPRODUCE_REQUIREMENT > Member._CHILD_VITALITY
 
@@ -83,6 +83,11 @@ class Island():
         for idx in range(self.init_member_num):
             self._acquire_land(self.all_members[idx], _loc_list[idx])
 
+        # Generate deterministic terrain biomes & unclaimed World Landmarks (separate sub-RNG preserves member init determinism)
+        self.land.generate_geography(self._random_seed, occupied=set(_loc_list))
+        for m in self.all_members:
+            self._refresh_member_fertility(m)
+
         # 初始人物关系
         # 关系矩阵M，第j行 (M[j, :]) 代表第j个主体的被动记忆（受伤/受赠……）
         # 若要修改（增减）人物关系，需要修改：self.relationship_dict, Member.DECISION_INPUT_NAMES, Member._generate_decision_inputs()
@@ -111,6 +116,8 @@ class Island():
             "benefit_land": {},
         }
         self._expand_counts = {}  # Track expand actions per member per round
+        self._round_dividend_pairs = set()
+        self._round_dividends_by_member = {}
         self.round_events = []       # Structured events for the current round
         self.last_round_events = []  # Snapshot of the previous round's events
         self.record_born = []
@@ -277,6 +284,11 @@ class Island():
     def is_dead(self,) -> bool:
         return self.current_member_num == 0
 
+    @property
+    def members(self) -> List[Member]:
+        """Convenience alias for current_members (matches EngineProxy)."""
+        return self.current_members
+
 # ================================ 关系矩阵修改 ==================================
     def _overlap_of_relations(
         self, 
@@ -357,6 +369,13 @@ class Island():
         relationship[member_1.surviver_id, member_2.surviver_id] += add_value
 
 # =================================== 土地 ======================================
+    def _refresh_member_fertility(self, member: Member) -> None:
+        if not member.owned_land:
+            member.avg_tile_fertility = 1.0
+            return
+        vals = [self.land.tile_fertility(loc) for loc in member.owned_land]
+        member.avg_tile_fertility = float(sum(vals) / len(vals))
+
     def _acquire_land(
         self, 
         member: Member, 
@@ -367,6 +386,7 @@ class Island():
         loc_0, loc_1 = location
         self.land.owner[loc_0][loc_1] = member
         member.acquire_land(location)
+        self._refresh_member_fertility(member)
 
     def _discard_land(
         self,
@@ -379,6 +399,7 @@ class Island():
         loc_0, loc_1 = location
         self.land.owner[loc_0][loc_1] = None
         member.discard_land(location)
+        self._refresh_member_fertility(member)
 
     def get_neighbors(self):
         for member in self.current_members:
@@ -469,6 +490,9 @@ class Island():
         self.record_total_consumption.append(0)
         self.record_total_production.append(0)
 
+        self._round_dividend_pairs = set()
+        self._round_dividends_by_member = {}
+
         self.last_round_events = list(getattr(self, "round_events", []))
         self.round_events = []
 
@@ -494,7 +518,7 @@ class Island():
                 if m1 in action_counts:
                     action_counts[m1][count_key] += 1
 
-        # Expand count tracked separately (expand doesn't go into record_action_dict)
+        # Expand counts tracked separately (they don't go into record_action_dict)
         expand_counts = getattr(self, "_expand_counts", {})
 
         for member in self.current_members:
@@ -510,36 +534,38 @@ class Island():
             member.last_round_offers_made = {}
             member.last_round_offers_received = {}
 
+        by_id = {m.id: m for m in self.current_members}
+
         for (m1, m2), val in self.record_action_dict.get("attack", {}).items():
-            if m1 in living_ids:
-                self.all_members[m1].last_round_attacks_made[m2] = round(float(val), 2)
-            if m2 in living_ids:
-                self.all_members[m2].last_round_attacks_received[m1] = round(float(val), 2)
+            if m1 in by_id:
+                by_id[m1].last_round_attacks_made[m2] = round(float(val), 2)
+            if m2 in by_id:
+                by_id[m2].last_round_attacks_received[m1] = round(float(val), 2)
 
         for (m1, m2), val in self.record_action_dict.get("benefit", {}).items():
-            if m1 in living_ids:
-                self.all_members[m1].last_round_offers_made[m2] = round(float(val), 2)
-            if m2 in living_ids:
-                self.all_members[m2].last_round_offers_received[m1] = round(float(val), 2)
+            if m1 in by_id:
+                by_id[m1].last_round_offers_made[m2] = round(float(val), 2)
+            if m2 in by_id:
+                by_id[m2].last_round_offers_received[m1] = round(float(val), 2)
 
-        # Record interaction memory
+        # Record interaction memory directly onto live current_members
         for (m1, m2), value in self.record_action_dict.get("attack", {}).items():
-            if m1 in living_ids:
-                self.all_members[m1].record_interaction("attack_made", m2, value)
-            if m2 in living_ids:
-                self.all_members[m2].record_interaction("attack_received", m1, value)
+            if m1 in by_id:
+                by_id[m1].record_interaction("attack_made", m2, value)
+            if m2 in by_id:
+                by_id[m2].record_interaction("attack_received", m1, value)
 
         for (m1, m2), value in self.record_action_dict.get("benefit", {}).items():
-            if m1 in living_ids:
-                self.all_members[m1].record_interaction("benefit_given", m2, value)
-            if m2 in living_ids:
-                self.all_members[m2].record_interaction("benefit_received", m1, value)
+            if m1 in by_id:
+                by_id[m1].record_interaction("benefit_given", m2, value)
+            if m2 in by_id:
+                by_id[m2].record_interaction("benefit_received", m1, value)
 
         for (m1, m2), value in self.record_action_dict.get("benefit_land", {}).items():
-            if m1 in living_ids:
-                self.all_members[m1].record_interaction("land_given", m2, value)
-            if m2 in living_ids:
-                self.all_members[m2].record_interaction("land_received", m1, value)
+            if m1 in by_id:
+                by_id[m1].record_interaction("land_given", m2, value)
+            if m2 in by_id:
+                by_id[m2].record_interaction("land_received", m1, value)
 
         # Reset expand counts for next round
         self._expand_counts = {}
@@ -659,6 +685,15 @@ class Island():
         """Current seasonal harvest multiplier."""
         return self.current_season()[1]
 
+    def sync_member_strategic_fields(self) -> None:
+        """Mirror strategic geography/alliance attributes onto live Member objects for canary & mechanism parity."""
+        power = self.compute_power_scores()
+        for m in self.current_members:
+            m.allies = self._count_mutual_allies(m, exclude_id=-1)
+            m.borders = self.land.member_borders(m)
+            m.landmarks = [str(lm.get("kind", "")) for lm in self.land.member_landmarks(m)]
+            m.power_score = float(power.get(m.id, 0.0))
+
     def current_season(self) -> Tuple[str, float]:
         """Deterministic 12-round seasonal cycle affecting agricultural harvest."""
         phase = ((max(1, int(self.current_round)) - 1) % 12)
@@ -670,30 +705,140 @@ class Island():
             return ("Autumn", 1.00)
         return ("Winter", 0.72)
 
+    def compute_power_scores(self) -> Dict[int, float]:
+        """Pure composite strategic power score per living member (side-effect-free)."""
+        scores: Dict[int, float] = {}
+        for m in self.current_members:
+            lms = self.land.member_landmarks(m)
+            allies = self._count_mutual_allies(m, exclude_id=-1)
+            score = (
+                0.45 * float(m.vitality)
+                + 0.35 * min(100.0, float(m.cargo))
+                + 4.5 * float(m.land_num)
+                + 12.0 * len(lms)
+                + 4.0 * len(allies)
+            )
+            scores[int(m.id)] = round(score, 1)
+        return scores
+
+    def detect_coalitions(self) -> List[Dict[str, Any]]:
+        """Detect connected alliance blocs (size >= 2) among living members."""
+        living_by_id = {int(m.id): m for m in self.current_members}
+        adj: Dict[int, set] = {mid: set() for mid in living_by_id}
+        for m in self.current_members:
+            for aid in self._count_mutual_allies(m, exclude_id=-1):
+                if aid in living_by_id:
+                    adj[int(m.id)].add(int(aid))
+                    adj[int(aid)].add(int(m.id))
+        power = self.compute_power_scores()
+        total_power = max(1.0, sum(power.values()))
+        visited = set()
+        blocs: List[Dict[str, Any]] = []
+        for mid in sorted(living_by_id.keys()):
+            if mid in visited or not adj[mid]:
+                continue
+            comp = []
+            stack = [mid]
+            while stack:
+                cur = stack.pop()
+                if cur in visited:
+                    continue
+                visited.add(cur)
+                comp.append(cur)
+                for nb in sorted(adj[cur]):
+                    if nb not in visited:
+                        stack.append(nb)
+            if len(comp) >= 2:
+                comp.sort()
+                bloc_power = round(sum(power.get(c, 0.0) for c in comp), 1)
+                bloc_land = sum(int(living_by_id[c].land_num) for c in comp)
+                bloc_lms = sum(len(self.land.member_landmarks(living_by_id[c])) for c in comp)
+                blocs.append({
+                    "member_ids": comp,
+                    "power_score": bloc_power,
+                    "power_share_pct": round(100.0 * bloc_power / total_power, 1),
+                    "land_num": bloc_land,
+                    "landmarks_count": bloc_lms,
+                })
+        blocs.sort(key=lambda b: (-b["power_score"], b["member_ids"]))
+        return blocs
+
+    def contested_borders(self) -> List[Dict[str, Any]]:
+        """Return pairs of living non-allied members sharing a map border."""
+        living_by_id = {int(m.id): m for m in self.current_members}
+        seen = set()
+        pairs: List[Dict[str, Any]] = []
+        for m in self.current_members:
+            allies = set(self._count_mutual_allies(m, exclude_id=-1))
+            for nb_id in self.land.member_borders(m):
+                if nb_id not in living_by_id or nb_id in allies:
+                    continue
+                key = (min(int(m.id), nb_id), max(int(m.id), nb_id))
+                if key in seen:
+                    continue
+                seen.add(key)
+                a, b = living_by_id[key[0]], living_by_id[key[1]]
+                shared = self.land.shared_border_tiles(a, b)
+                pairs.append({
+                    "a_id": key[0],
+                    "b_id": key[1],
+                    "border_tiles": len(shared),
+                })
+        pairs.sort(key=lambda p: (-p["border_tiles"], p["a_id"], p["b_id"]))
+        return pairs
+
+    def nearest_unclaimed_landmark(self, member: Member) -> Optional[Dict[str, Any]]:
+        """Find the closest unclaimed World Landmark to any tile owned by member."""
+        if not member.owned_land:
+            return None
+        best = None
+        best_dist = float("inf")
+        for coord, lm in self.land.landmarks.items():
+            if self.land[coord] is not None:
+                continue
+            d = min(self.land.distance(loc, coord) for loc in member.owned_land)
+            if d < best_dist:
+                best_dist = d
+                best = {**lm, "distance": round(float(d), 1)}
+        return best
+
     def produce(self) -> None:
         """
-        生产  
-
-        1. 根据生产力和土地与季节，增加食物存储
+        生产：根据生产力、土地肥力与季节增加食物存储
         """
         _, mult = self.current_season()
         for member in self.current_members:
-            self.record_total_production[-1] += member.produce(season_multiplier=mult)
+            self._refresh_member_fertility(member)
+            self.record_total_production[-1] += member.produce(season_multiplier=float(mult))
 
     def _count_mutual_allies(self, target: Member, exclude_id: int) -> List[int]:
-        """Return IDs of living bilateral trade allies of target (earned via real in-game offers)."""
+        """Return IDs of living bilateral trade allies of target (earned via offers, broken by raids)."""
         allies: List[int] = []
         t_mem = getattr(target, "interaction_memory", {}) or {}
         t_given = t_mem.get("benefit_given", {})
         t_recv = t_mem.get("benefit_received", {})
-        # Also include current-round offers not yet stamped into interaction_memory
+        t_atk_made = t_mem.get("attack_made", {})
+        t_atk_recv = t_mem.get("attack_received", {})
+        last_atk_made = getattr(target, "last_round_attacks_made", {}) or {}
+        last_atk_recv = getattr(target, "last_round_attacks_received", {}) or {}
+        # Include current-round offers and attacks not yet stamped into interaction_memory
         cur_benefit = self.record_action_dict.get("benefit", {})
+        cur_attack = self.record_action_dict.get("attack", {})
         for other in self.current_members:
             if other.id in (target.id, exclude_id):
                 continue
+            # Active or recent betrayal immediately breaks the alliance
+            if (
+                cur_attack.get((target.id, other.id), 0.0) > 0
+                or cur_attack.get((other.id, target.id), 0.0) > 0
+                or float(last_atk_made.get(other.id, 0.0)) > 0
+                or float(last_atk_recv.get(other.id, 0.0)) > 0
+            ):
+                continue
             given = float(t_given.get(other.id, 0.0)) + float(cur_benefit.get((target.id, other.id), 0.0))
             recv = float(t_recv.get(other.id, 0.0)) + float(cur_benefit.get((other.id, target.id), 0.0))
-            if given >= 2.5 and recv >= 2.5:
+            hostility = float(t_atk_made.get(other.id, 0.0)) + float(t_atk_recv.get(other.id, 0.0))
+            if given >= 2.0 and recv >= 2.0 and hostility < min(given, recv):
                 allies.append(other.id)
         return allies
 
@@ -714,28 +859,43 @@ class Island():
                 (self.current_member_num, self.current_member_num), np.nan
             )
 
+        was_ally = member_2.id in self._count_mutual_allies(member_1, exclude_id=-1)
+        border_tiles = self.land.shared_border_tiles(member_1, member_2)
+        is_border = len(border_tiles) > 0
+
+        def_lms = self.land.member_landmarks(member_2)
+        def_has_citadel = any(lm.get("kind") == "citadel" for lm in def_lms)
+
         # Compute base damage & raid loot
         strength_1 = float(member_1.strength)
+        if is_border:
+            strength_1 *= 1.15
+
         steal_1 = min(float(member_1.steal), float(member_2.cargo))
 
-        # Bilateral trade allies provide realistic mutual-defense deterrence
+        # Mutual defense from bilateral allies + Stone Citadel (capped at 50%)
         allies = self._count_mutual_allies(member_2, exclude_id=member_1.id)
         ally_count = min(2, len(allies))
-        ally_mitigation = 0.12 * ally_count  # up to 24% damage reduction
-        damage = strength_1 * (1.0 - ally_mitigation)
+        mitigation = min(
+            0.50,
+            0.12 * ally_count + (0.25 if def_has_citadel else 0.0),
+        )
+        damage = strength_1 * (1.0 - mitigation)
 
-        # Combat recoil / defender counter-resistance (war is costly against healthy or allied foes)
+        # Combat recoil / defender counter-resistance + campaign logistics
         recoil = (
-            2.0
-            + float(self._rng.uniform(0.06, 0.14)) * float(member_2.vitality)
-            + 2.0 * ally_count
+            6.0
+            + float(self._rng.uniform(0.06, 0.12)) * float(member_2.vitality)
+            + 2.5 * ally_count
+            + (4.0 if def_has_citadel else 0.0)
+            + (0.0 if is_border else 2.5)
         )
 
-        # Apply combat effects: loot transfers to attacker minus 15% raid spoilage
+        # Apply combat effects: loot transfers to attacker minus 15% raid spoilage & campaign cost
         member_2.vitality -= damage
         member_2.cargo = max(0.0, float(member_2.cargo) - steal_1)
         loot_gained = steal_1 * 0.85
-        member_1.cargo += loot_gained
+        member_1.cargo = max(0.0, float(member_1.cargo) - 4.0) + loot_gained
         member_1.vitality = max(1.0, float(member_1.vitality) - recoil)
 
         # 修改关系矩阵
@@ -750,6 +910,24 @@ class Island():
         )
 
         killed = member_2.autopsy()
+        captured_tile = None
+        captured_landmark = None
+
+        # Border conquest: strong border raids seize a frontier tile (and any landmark on it)
+        if is_border and not killed and member_2.land_num > 1 and (damage >= 12.0 or float(member_2.vitality) < 55.0):
+            atk_center = member_1.center_of_land(self.land)
+
+            def _tile_priority(loc: Tuple[int, int]) -> Tuple[int, float, Tuple[int, int]]:
+                lm_rank = 0 if loc in self.land.landmarks else 1
+                return (lm_rank, float(self.land.distance(atk_center, loc)), loc)
+
+            chosen = min(border_tiles, key=_tile_priority)
+            self._discard_land(member_2, chosen)
+            self._acquire_land(member_1, chosen)
+            captured_tile = [int(chosen[0]), int(chosen[1])]
+            if chosen in self.land.landmarks:
+                captured_landmark = self.land.landmarks[chosen].get("name")
+
         if hasattr(self, "round_events"):
             self.round_events.append({
                 "type": "attack",
@@ -760,6 +938,11 @@ class Island():
                 "loot": round(loot_gained, 2),
                 "recoil": round(recoil, 2),
                 "ally_defense": ally_count,
+                "citadel_defense": def_has_citadel,
+                "border_raid": is_border,
+                "betrayal": was_ally,
+                "captured_tile": captured_tile,
+                "captured_landmark": captured_landmark,
                 "killed": killed,
             })
 
@@ -774,10 +957,17 @@ class Island():
                     "cause": "combat",
                     "killer_id": member_1.id,
                 })
-            # 结算死亡
+            # Seize up to 2 adjacent border tiles on a fatal border kill before discarding the rest
+            seized_on_kill = 0
+            for loc in border_tiles[:2]:
+                if loc in member_2.owned_land:
+                    self._discard_land(member_2, loc)
+                    self._acquire_land(member_1, loc)
+                    seized_on_kill += 1
             self.declare_dead(member_2)
-            # member_1 立即获得扩张机会一次 (free conquest bonus)
-            self._expand(member_1, free=True)
+            if seized_on_kill == 0:
+                # Non-bordering kill still awards a free conquest expansion
+                self._expand(member_1, free=True)
 
         # 若攻击目标的颜色和自身相同，攻击者恢复颜色（退出组织）
         if np.allclose(member_1._current_color, member_2._current_color):
@@ -798,7 +988,7 @@ class Island():
         member_2: Member
     ) -> None:
         """
-        member_1 给予 member_2 (positive-sum aid + comparative-advantage dividend for reciprocal trade partners)
+        member_1 给予 member_2 (capped positive-sum aid + comparative-advantage bilateral trade dividend)
         """
         if member_1 is member_2 or member_1.id == member_2.id:
             return
@@ -821,19 +1011,46 @@ class Island():
             or member_2.id in getattr(member_1, "last_round_offers_received", {})
         )
 
-        # Base transfer + 10% sharing efficiency
-        aid_bonus = 0.10 * amount
+        # Base transfer + capped sharing efficiency (prevents infinite cargo printing)
+        aid_bonus = min(2.0, 0.10 * amount)
         member_1.cargo -= amount
         member_2.cargo += amount + aid_bonus
 
-        # Comparative-advantage trade dividend when cooperation is bilateral
+        # Comparative-advantage trade dividend: capped at 1/pair/round and <=2/member/round
         trade_dividend = 0.0
-        if reciprocal:
-            trade_dividend = min(4.0, 0.20 * amount)
+        pair_key = (min(int(member_1.id), int(member_2.id)), max(int(member_1.id), int(member_2.id)))
+        div_pairs = getattr(self, "_round_dividend_pairs", set())
+        div_counts = getattr(self, "_round_dividends_by_member", {})
+        if (
+            reciprocal
+            and pair_key not in div_pairs
+            and div_counts.get(member_1.id, 0) < 2
+            and div_counts.get(member_2.id, 0) < 2
+        ):
+            div_pairs.add(pair_key)
+            div_counts[member_1.id] = div_counts.get(member_1.id, 0) + 1
+            div_counts[member_2.id] = div_counts.get(member_2.id, 0) + 1
+
+            base_div = min(2.5, 0.14 * amount)
+            # Parent-child pairs get half dividend (encourages cross-house trade coalitions)
+            p1 = set(getattr(member_1, "parent_ids", []) or [])
+            p2 = set(getattr(member_2, "parent_ids", []) or [])
+            if member_2.id in p1 or member_1.id in p2:
+                base_div *= 0.5
+
+            # Golden Bazaar bonus
+            has_bazaar = any(
+                lm.get("kind") == "market"
+                for lm in (self.land.member_landmarks(member_1) + self.land.member_landmarks(member_2))
+            )
+            if has_bazaar:
+                base_div += 2.5
+
+            trade_dividend = round(base_div, 2)
             member_1.cargo += trade_dividend
             member_2.cargo += trade_dividend
-            member_1.vitality = min(float(Member._MAX_VITALITY), float(member_1.vitality) + 1.5)
-            member_2.vitality = min(float(Member._MAX_VITALITY), float(member_2.vitality) + 1.5)
+            member_1.vitality = min(float(Member._MAX_VITALITY), float(member_1.vitality) + 0.5)
+            member_2.vitality = min(float(Member._MAX_VITALITY), float(member_2.vitality) + 0.5)
 
         # 修改关系矩阵
         self.relationship_modify("benefit", member_2, member_1, amount)
@@ -889,40 +1106,80 @@ class Island():
         self,
         member: Member,
         free: bool = False,
+        target: Any = None,
     ):
         """
-        扩张 (lazily refreshes adjacent empty tiles; costs cargo to colonize new territory)
+        扩张 (claims best adjacent empty tile — Map Sites > Fertile Groves —
+        or marches toward an optional target coord (r, c) or Member).
         """
         if member not in self.current_members or member.land_num <= 0:
             return
-        expand_cost = 0.0 if free else (5.0 + 0.5 * float(member.land_num))
-        if not free and float(member.cargo) < expand_cost:
+        over = max(0, int(member.land_num) - 12)
+        expand_cost = 0.0 if free else (5.0 + 0.45 * float(member.land_num) + 1.5 * float(over))
+        if not free and float(member.cargo) < expand_cost + 6.0:
             return
-        self._maintain_neighbor_list(member)
-        if len(member.current_empty_loc_list) == 0:
-            self._get_neighbors(member, backend="inner product")
+
+        candidates = self.land.adjacent_empty_tiles(member)
+        if not candidates:
             self._maintain_neighbor_list(member)
-        if len(member.current_empty_loc_list) > 0:
-            loc = member.current_empty_loc_list[0]
-            if expand_cost > 0:
-                member.cargo = max(0.0, float(member.cargo) - expand_cost)
-            self._acquire_land(member, loc)
-            # Remove newly claimed tile from list
-            member.current_empty_loc_list = [
-                c for c in member.current_empty_loc_list if c != loc
-            ]
-            # Track expand count for action summary stamping
-            if not hasattr(self, "_expand_counts"):
-                self._expand_counts = {}
-            self._expand_counts[member.id] = self._expand_counts.get(member.id, 0) + 1
-            if hasattr(self, "round_events"):
+            if len(member.current_empty_loc_list) == 0:
+                self._get_neighbors(member, backend="inner product")
+                self._maintain_neighbor_list(member)
+            candidates = list(member.current_empty_loc_list)
+        if not candidates:
+            return
+
+        target_coord: Optional[Tuple[int, int]] = None
+        if isinstance(target, (tuple, list)) and len(target) == 2:
+            try:
+                target_coord = (int(target[0]) % self.land.shape[0], int(target[1]) % self.land.shape[1])
+            except (TypeError, ValueError):
+                target_coord = None
+        elif isinstance(target, Member) and target.owned_land:
+            cpos = target.center_of_land(self.land)
+            target_coord = (int(cpos[0]), int(cpos[1]))
+
+        if target_coord is not None:
+            def _dir_key(c: Tuple[int, int]) -> Tuple[float, float, Tuple[int, int]]:
+                lm_bonus = -1.5 if c in self.land.landmarks else 0.0
+                return (float(self.land.distance(c, target_coord)) + lm_bonus, -self.land.tile_fertility(c), c)
+            loc = min(candidates, key=_dir_key)
+        else:
+            def _val_key(c: Tuple[int, int]) -> Tuple[int, float, Tuple[int, int]]:
+                has_lm = 0 if c in self.land.landmarks else 1
+                return (has_lm, -self.land.tile_fertility(c), c)
+            loc = min(candidates, key=_val_key)
+
+        if expand_cost > 0:
+            member.cargo = max(0.0, float(member.cargo) - expand_cost)
+        self._acquire_land(member, loc)
+        member.current_empty_loc_list = [
+            c for c in member.current_empty_loc_list if c != loc
+        ]
+        if not hasattr(self, "_expand_counts"):
+            self._expand_counts = {}
+        self._expand_counts[member.id] = self._expand_counts.get(member.id, 0) + 1
+        terrain_code = str(self.land.terrain[loc[0], loc[1]])
+        lm = self.land.landmarks.get(loc)
+        if hasattr(self, "round_events"):
+            self.round_events.append({
+                "type": "expand",
+                "round_id": self.current_round,
+                "actor_id": member.id,
+                "coord": [int(loc[0]), int(loc[1])],
+                "terrain": terrain_code,
+                "cost": round(expand_cost, 2),
+                "new_land_num": int(member.land_num),
+                "landmark": lm.get("name") if lm else None,
+            })
+            if lm:
                 self.round_events.append({
-                    "type": "expand",
+                    "type": "landmark_claimed",
                     "round_id": self.current_round,
                     "actor_id": member.id,
+                    "landmark_kind": lm.get("kind"),
+                    "landmark_name": lm.get("name"),
                     "coord": [int(loc[0]), int(loc[1])],
-                    "cost": round(expand_cost, 2),
-                    "new_land_num": int(member.land_num),
                 })
 
     def colonize(
@@ -943,7 +1200,8 @@ class Island():
             1. 计算消耗量。消耗量会随着年龄逐步提升 
             2. 优先从仓库食物扣除消耗量，不足部分扣除血量，若血量小于零则记为死亡
             3. 从剩余仓库中吃食物恢复血量
-            4. 若有死亡案例，更新集体列表，更新编号，更新关系矩阵
+            4. 按个体粮仓容量腐败超额余粮
+            5. 若有死亡案例，更新集体列表，更新编号，更新关系矩阵
         """
         for member in list(self.current_members):
             consumption = member.consume()
@@ -1051,6 +1309,21 @@ class Island():
         max_pop = int(getattr(self, "max_population", 10))
         if len(self.current_members) >= max_pop:
             return False, f"population cap reached ({max_pop})"
+        # Block close-kin reproduction (parent-child or full siblings) and prevent single-couple monopoly
+        p1_parents = set(getattr(member_1, "parent_ids", []) or [])
+        p2_parents = set(getattr(member_2, "parent_ids", []) or [])
+        if member_1.id in p2_parents or member_2.id in p1_parents:
+            return False, "cannot reproduce with parent or child"
+        if p1_parents and p2_parents and (p1_parents & p2_parents):
+            return False, "cannot reproduce with sibling"
+        living_ids = {m.id for m in self.current_members}
+        m1_living_kids = [cid for cid in (getattr(member_1, "children_ids", []) or []) if cid in living_ids]
+        m2_living_kids = [cid for cid in (getattr(member_2, "children_ids", []) or []) if cid in living_ids]
+        shared_living_kids = set(m1_living_kids) & set(m2_living_kids)
+        if len(shared_living_kids) >= 2:
+            return False, "pair already has 2 living heirs"
+        if len(m1_living_kids) >= 3 or len(m2_living_kids) >= 3:
+            return False, "parent already has 3 living heirs"
         if not member_1.is_qualified_to_reproduce:
             return False, f"parent {member_1.id} unqualified (need age>={Member._MIN_REPRODUCE_AGE}, land>={Member._LAND_HERITAGE + 1})"
         if not member_2.is_qualified_to_reproduce:
@@ -1180,6 +1453,11 @@ class Island():
         """
 
     def new_round(self, save_file: bool = True, log_status=False):
+        # Gently decay prior cumulative interaction memory before stamping previous round's fresh actions
+        for member in self.current_members:
+            if hasattr(member, "decay_interaction_memory"):
+                member.decay_interaction_memory(0.96)
+
         # ── Stamp per-member round summary for mechanism code access ──
         self._stamp_member_action_summaries()
 

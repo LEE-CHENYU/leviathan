@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import json
+import re
 import threading
 import uuid
 from typing import Dict, List, Optional, Tuple
@@ -21,6 +22,7 @@ from kernel.execution_sandbox import InProcessSandbox, SandboxContext
 from kernel.dag_runner import KernelDAGRunner
 from kernel.round_metrics import compute_round_metrics
 from kernel.constitution import Constitution
+from kernel.conservation import check_deltas_conservation, clamp_member_delta
 from kernel.oracle import OracleIdentity
 
 from typing import TYPE_CHECKING
@@ -70,8 +72,9 @@ class WorldKernel:
         # Thread safety: protects kernel state from concurrent sim-thread
         # writes and API-thread reads.
         self._lock = threading.RLock()
-        # Per-round action budget tracker (reset on begin_round)
+        # Per-round action budget & message dedupe tracker (reset on begin_round)
         self._round_action_budget: Dict[int, Dict[str, int]] = {}
+        self._round_seen_messages: Dict[int, set] = {}
         # Recent structured diplomatic messages & round chronicles for observability
         self._recent_messages: List[Dict] = []
         self._round_chronicles: Dict[int, List[Dict]] = {}
@@ -98,6 +101,12 @@ class WorldKernel:
     def get_snapshot(self) -> WorldSnapshot:
         """Build a full WorldSnapshot from the current engine state (pure, side-effect-free)."""
         with self._lock:
+            power_scores = (
+                self._execution.compute_power_scores()
+                if hasattr(self._execution, "compute_power_scores")
+                else {}
+            )
+            total_power = max(1.0, sum(power_scores.values()))
             members = []
             for m in self._execution.current_members:
                 # Deterministic expected strength — avoid calling m.strength which advances _rng
@@ -114,13 +123,24 @@ class WorldKernel:
                     if hasattr(self._execution, "_count_mutual_allies")
                     else []
                 )
+                borders = (
+                    self._execution.land.member_borders(m)
+                    if hasattr(self._execution.land, "member_borders")
+                    else []
+                )
+                landmarks_held = (
+                    self._execution.land.member_landmarks(m)
+                    if hasattr(self._execution.land, "member_landmarks")
+                    else []
+                )
+                p_score = float(power_scores.get(m.id, 0.0))
                 cd = int(getattr(self._execution, "_REPRODUCE_COOLDOWN", 8))
                 cur_r = int(getattr(self._execution, "current_round", 0))
                 can_repro = bool(
                     getattr(m, "is_qualified_to_reproduce", False)
                     and float(m.vitality) >= 45.0
                     and float(m.cargo) >= 15.0
-                    and (float(m.vitality) + float(m.cargo)) >= float(getattr(self._execution, "_REPRODUCE_REQUIREMENT", 80))
+                    and (float(m.vitality) + float(m.cargo)) >= float(getattr(self._execution, "_REPRODUCE_REQUIREMENT", 75))
                     and (cur_r - int(getattr(m, "last_reproduce_round", -100))) >= cd
                 )
 
@@ -132,6 +152,7 @@ class WorldKernel:
                     "land_num": int(m.land_num),
                     "age": int(m.age),
                     "productivity": float(m.productivity),
+                    "avg_tile_fertility": round(float(getattr(m, "avg_tile_fertility", 1.0)), 3),
                     "strength": round(expected_strength, 3),
                     "consumption": round(cons, 3),
                     "overall_productivity": round(overall_prod, 3),
@@ -139,6 +160,10 @@ class WorldKernel:
                     "color": color_rgb,
                     "owned_land": owned_land,
                     "allies": allies,
+                    "borders": borders,
+                    "landmarks": landmarks_held,
+                    "power_score": round(p_score, 1),
+                    "power_share_pct": round(100.0 * p_score / total_power, 1),
                     "parent_ids": list(getattr(m, "parent_ids", [])),
                     "children_ids": list(getattr(m, "children_ids", [])),
                     "generation": int(getattr(m, "generation", 0)),
@@ -170,6 +195,16 @@ class WorldKernel:
             land_info = {
                 "shape": list(self._execution.land.shape),
                 "owner_grid": self._execution.land.owner_id().tolist(),
+                "terrain_grid": (
+                    self._execution.land.terrain_grid()
+                    if hasattr(self._execution.land, "terrain_grid")
+                    else []
+                ),
+                "landmarks": (
+                    self._execution.land.serialize_landmarks()
+                    if hasattr(self._execution.land, "serialize_landmarks")
+                    else []
+                ),
                 "season": season_name,
                 "season_multiplier": season_mult,
             }
@@ -218,11 +253,16 @@ class WorldKernel:
         with self._lock:
             self._round_id += 1
             self._execution.new_round()
+            # Keep execution_history bounded in kernel/server mode (only latest round is queried)
+            rounds = self._execution.execution_history.get("rounds")
+            if isinstance(rounds, list) and len(rounds) > 20:
+                del rounds[:-20]
             # Clean up old idempotency keys from SQLite (keep current round)
             if self._store:
                 self._store.clear_idempotency_keys_before_round(self._round_id)
             self._idempotency_cache = {}
             self._round_action_budget = {}
+            self._round_seen_messages = {}
 
     def _cache_result(self, key: str, result: ActionResult) -> None:
         """Store an action result in both memory and SQLite."""
@@ -381,14 +421,27 @@ class WorldKernel:
         code: str,
         actions: Optional[List[Dict]] = None,
         error: Optional[str] = None,
+        results: Optional[List[Dict]] = None,
     ) -> None:
-        """Store an agent's latest submitted action code & execution summary for observability."""
+        """Store an agent's latest submitted action code, parsed stance/note & execution results."""
         with self._lock:
+            stance = ""
+            plan_note = ""
+            if code:
+                ms = re.search(r"^\s*#\s*STANCE\s*:\s*([A-Za-z0-9_\- ]{1,32})", code, re.IGNORECASE | re.MULTILINE)
+                if ms:
+                    stance = ms.group(1).strip().upper().replace(" ", "_")[:24]
+                mn = re.search(r"^\s*#\s*NOTE\s*:\s*(.+)$", code, re.IGNORECASE | re.MULTILINE)
+                if mn:
+                    plan_note = mn.group(1).strip()[:180]
             self._last_submitted_actions[member_id] = {
                 "round_id": self._round_id,
                 "member_id": member_id,
                 "code": code,
                 "actions": list(actions or []),
+                "results": list(results or []),
+                "stance": stance,
+                "plan_note": plan_note,
                 "error": error,
             }
 
@@ -421,6 +474,7 @@ class WorldKernel:
                     "net_income": round(float(m.get("net_income", 0.0)), 2),
                     "age": int(m.get("age", 0)),
                     "allies": [int(a) for a in m.get("allies", [])],
+                    "power_score": float(m.get("power_score", 0.0)),
                 }
                 for m in snapshot.members
             ],
@@ -466,6 +520,97 @@ class WorldKernel:
             rounds = sorted(self._round_chronicles.keys())[-limit:]
             return [{"round_id": r, "events": list(self._round_chronicles[r])} for r in rounds]
 
+    def get_strategic_summary(self) -> Dict:
+        """Pure strategic overview: power ranking, alliance blocs, contested borders, and round headline."""
+        with self._lock:
+            power_scores = (
+                self._execution.compute_power_scores()
+                if hasattr(self._execution, "compute_power_scores")
+                else {}
+            )
+            total_power = max(1.0, sum(power_scores.values()))
+            name_by_id = {
+                int(m.id): str(getattr(m, "name", f"m{m.id}"))
+                for m in getattr(self._execution, "all_members", self._execution.current_members)
+            }
+            ranking = []
+            for m in self._execution.current_members:
+                p = float(power_scores.get(m.id, 0.0))
+                last_act = self._last_submitted_actions.get(m.id, {})
+                lms = self._execution.land.member_landmarks(m) if hasattr(self._execution.land, "member_landmarks") else []
+                allies = self._execution._count_mutual_allies(m, exclude_id=-1) if hasattr(self._execution, "_count_mutual_allies") else []
+                ranking.append({
+                    "member_id": int(m.id),
+                    "name": name_by_id.get(int(m.id), f"m{m.id}"),
+                    "power_score": round(p, 1),
+                    "power_share_pct": round(100.0 * p / total_power, 1),
+                    "land_num": int(m.land_num),
+                    "vitality": round(float(m.vitality), 1),
+                    "cargo": round(float(m.cargo), 1),
+                    "landmarks": [lm.get("kind") for lm in lms],
+                    "allies_count": len(allies),
+                    "stance": str(last_act.get("stance") or ""),
+                })
+            ranking.sort(key=lambda r: (-r["power_score"], r["member_id"]))
+
+            coalitions = self._execution.detect_coalitions() if hasattr(self._execution, "detect_coalitions") else []
+            contested = self._execution.contested_borders() if hasattr(self._execution, "contested_borders") else []
+
+            # Build deterministic 1-line spectator headline from the latest settled round
+            headline = "Island opening — citizens race for fertile valleys and unclaimed landmarks."
+            if self._round_chronicles:
+                latest_r = sorted(self._round_chronicles.keys())[-1]
+                evs = self._round_chronicles[latest_r]
+                who = lambda mid: name_by_id.get(int(mid), f"m{mid}") if mid is not None else "?"
+                best_prio = 99
+                best_txt = ""
+                for ev in evs:
+                    et = ev.get("type")
+                    if et == "death" and 0 < best_prio:
+                        best_prio = 0
+                        if ev.get("killer_id") is not None:
+                            best_txt = f"R{latest_r}: ⚔️ {who(ev.get('killer_id'))} slew {who(ev.get('member_id'))} in combat!"
+                        else:
+                            best_txt = f"R{latest_r}: 💀 {who(ev.get('member_id'))} perished ({ev.get('cause', 'died')})."
+                    elif et == "attack" and ev.get("betrayal") and 1 < best_prio:
+                        best_prio = 1
+                        cap = f" & seized {ev['captured_landmark']}" if ev.get("captured_landmark") else (" & seized a border tile" if ev.get("captured_tile") else "")
+                        best_txt = f"R{latest_r}: 🗡️ BETRAYAL! {who(ev.get('actor_id'))} turned on ally {who(ev.get('target_id'))}{cap}!"
+                    elif et == "attack" and ev.get("captured_landmark") and 2 < best_prio:
+                        best_prio = 2
+                        best_txt = f"R{latest_r}: 🏰 {who(ev.get('actor_id'))} conquered {ev['captured_landmark']} from {who(ev.get('target_id'))}!"
+                    elif et == "attack" and ev.get("captured_tile") and 3 < best_prio:
+                        best_prio = 3
+                        best_txt = f"R{latest_r}: ⚔️ {who(ev.get('actor_id'))} seized border territory from {who(ev.get('target_id'))} (-{float(ev.get('damage', 0)):.0f}♥)."
+                    elif et == "landmark_claimed" and 4 < best_prio:
+                        best_prio = 4
+                        best_txt = f"R{latest_r}: 🏛️ {who(ev.get('actor_id'))} claimed {ev.get('landmark_name')}!"
+                    elif et == "birth" and 5 < best_prio:
+                        best_prio = 5
+                        pids = ev.get("parent_ids") or []
+                        p_str = " & ".join(who(p) for p in pids)
+                        best_txt = f"R{latest_r}: 👶 Gen-{ev.get('generation', 1)} heir {who(ev.get('child_id'))} born to {p_str}!"
+                    elif et == "mechanism_approved" and 6 < best_prio:
+                        best_prio = 6
+                        best_txt = f"R{latest_r}: ⚖️ Enacted law: {ev.get('description', '')[:70]}"
+                    elif et == "attack" and 7 < best_prio:
+                        best_prio = 7
+                        best_txt = f"R{latest_r}: ⚔️ {who(ev.get('actor_id'))} raided {who(ev.get('target_id'))} (-{float(ev.get('damage', 0)):.0f}♥, loot {float(ev.get('loot', 0)):.0f})."
+                    elif et == "offer" and ev.get("reciprocal") and 8 < best_prio:
+                        best_prio = 8
+                        best_txt = f"R{latest_r}: 🤝 {who(ev.get('actor_id'))} & {who(ev.get('target_id'))} executed a reciprocal trade pact."
+                if best_txt:
+                    headline = best_txt
+                else:
+                    headline = f"R{latest_r}: Frontier consolidation — citizens expanded and maneuvered."
+
+            return {
+                "power_ranking": ranking,
+                "coalitions": coalitions,
+                "contested_borders": contested,
+                "round_headline": headline,
+            }
+
     def reset(
         self,
         seed: Optional[int] = None,
@@ -494,9 +639,12 @@ class WorldKernel:
             self._world_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"worldkernel-{new_seed}-{uuid.uuid4().hex[:8]}"))
             self._round_id = 0
             self._idempotency_cache = {}
+            if self._store:
+                self._store.clear_idempotency_keys()
             self._last_receipt = None
             self._oracle = OracleIdentity.from_seed(new_seed)
             self._round_action_budget = {}
+            self._round_seen_messages = {}
             self._recent_messages = []
             self._round_chronicles = {}
             self._round_snapshots = {}
@@ -515,30 +663,81 @@ class WorldKernel:
         mechanism_id: str = "",
         description: str = "",
     ) -> List[Dict]:
-        """Safely apply bounded member attribute deltas produced by a sandboxed mechanism."""
+        """Safely apply bounded, mass-conserving member attribute deltas from a sandboxed mechanism.
+
+        Enforces Layer 0 I-5 (Mass & Energy Conservation) atomically on post-clamp deltas:
+        if total cargo, total mass/energy (cargo + vitality), or total productivity increases,
+        no member is mutated and an empty list is returned.
+        """
         with self._lock:
-            applied: List[Dict] = []
+            # Aggregate raw deltas per valid living member (prevents duplicate-entry exploits)
+            raw_by_member: Dict[int, List[float]] = {}
+            member_objs: Dict[int, object] = {}
             for d in deltas:
                 mid = d.get("member_id")
                 member = self._find_member_by_id(mid) if mid is not None else None
                 if member is None:
                     continue
-                dv = max(-20.0, min(20.0, float(d.get("vitality_delta", 0.0))))
-                dc = max(-25.0, min(25.0, float(d.get("cargo_delta", 0.0))))
-                dp = max(-3.0, min(3.0, float(d.get("productivity_delta", 0.0))))
-                old_v, old_c, old_p = float(member.vitality), float(member.cargo), float(member.productivity)
-                member.vitality = max(1.0, min(100.0, old_v + dv))
-                member.cargo = max(0.0, old_c + dc)
-                member.productivity = max(8.0, min(30.0, old_p + dp))
-                actual_dv = round(float(member.vitality) - old_v, 2)
-                actual_dc = round(float(member.cargo) - old_c, 2)
-                actual_dp = round(float(member.productivity) - old_p, 2)
-                if abs(actual_dv) > 0.01 or abs(actual_dc) > 0.01 or abs(actual_dp) > 0.01:
+                acc = raw_by_member.setdefault(member.id, [0.0, 0.0, 0.0])
+                acc[0] += float(d.get("vitality_delta", 0.0))
+                acc[1] += float(d.get("cargo_delta", 0.0))
+                acc[2] += float(d.get("productivity_delta", 0.0))
+                member_objs[member.id] = member
+
+            if not raw_by_member:
+                return []
+
+            # Compute tentative post-clamp states and actual deltas WITHOUT mutating yet
+            staged: List[Tuple[object, int, float, float, float, float, float, float]] = []
+            actual_deltas: List[Dict[str, float]] = []
+            for mid, (raw_dv, raw_dc, raw_dp) in raw_by_member.items():
+                member = member_objs[mid]
+                old_v = float(member.vitality)
+                old_c = float(member.cargo)
+                old_p = float(member.productivity)
+                new_v, new_c, new_p, actual_dv, actual_dc, actual_dp = clamp_member_delta(
+                    old_v, old_c, old_p, raw_dv, raw_dc, raw_dp
+                )
+                staged.append((member, mid, new_v, new_c, new_p, actual_dv, actual_dc, actual_dp))
+                actual_deltas.append({
+                    "member_id": mid,
+                    "vitality_delta": actual_dv,
+                    "cargo_delta": actual_dc,
+                    "productivity_delta": actual_dp,
+                })
+
+            # Layer 0 I-5: Reject atomically if post-clamp deltas create mass/energy/productivity
+            check = check_deltas_conservation(actual_deltas)
+            if not check.conserved:
+                if hasattr(self._execution, "round_events"):
+                    self._execution.round_events.append({
+                        "type": "mechanism_blocked",
+                        "round_id": self._round_id,
+                        "mechanism_id": mechanism_id,
+                        "description": description,
+                        "reason": check.reason or "Conservation violation",
+                        "cargo_delta": round(check.cargo_delta, 2),
+                        "vitality_delta": round(check.vitality_delta, 2),
+                        "mass_delta": round(check.mass_delta, 2),
+                        "productivity_delta": round(check.productivity_delta, 2),
+                    })
+                return []
+
+            # Commit all staged changes atomically
+            applied: List[Dict] = []
+            for member, mid, new_v, new_c, new_p, actual_dv, actual_dc, actual_dp in staged:
+                member.vitality = new_v
+                member.cargo = new_c
+                member.productivity = new_p
+                rdv = round(actual_dv, 2)
+                rdc = round(actual_dc, 2)
+                rdp = round(actual_dp, 2)
+                if abs(rdv) > 0.01 or abs(rdc) > 0.01 or abs(rdp) > 0.01:
                     applied.append({
                         "member_id": mid,
-                        "vitality_delta": actual_dv,
-                        "cargo_delta": actual_dc,
-                        "productivity_delta": actual_dp,
+                        "vitality_delta": rdv,
+                        "cargo_delta": rdc,
+                        "productivity_delta": rdp,
                     })
             if applied and hasattr(self._execution, "round_events"):
                 self._execution.round_events.append({
@@ -594,8 +793,18 @@ class WorldKernel:
                         if not self._consume_budget(m1.id, "expand", 1):
                             results.append({"action": action_type, "applied": False, "error": "expand_limit_reached"})
                             continue
-                        self._execution.expand(m1)
-                        results.append({"action": action_type, "applied": True})
+                        target_arg = None
+                        if "target_coord" in act and act["target_coord"] is not None:
+                            target_arg = tuple(act["target_coord"])
+                        elif "target_id" in act and act["target_id"] is not None:
+                            target_arg = self._find_member_by_id(act["target_id"])
+                        old_land = int(m1.land_num)
+                        self._execution.expand(m1, target=target_arg)
+                        if int(m1.land_num) > old_land:
+                            results.append({"action": action_type, "applied": True})
+                        else:
+                            err_reason = "no_adjacent_empty_land" if not self._execution.land.adjacent_empty_tiles(m1) else "insufficient_cargo"
+                            results.append({"action": action_type, "applied": False, "error": err_reason})
                     else:
                         results.append({"action": action_type, "applied": False, "error": "member not found"})
                 elif action_type == "bear":
@@ -623,9 +832,15 @@ class WorldKernel:
                     if not msg_text or from_id == to_id:
                         results.append({"action": action_type, "applied": False, "error": "invalid message"})
                         continue
+                    norm_msg = " ".join(msg_text.lower().split())
+                    seen_set = self._round_seen_messages.setdefault(from_id, set())
+                    if norm_msg in seen_set:
+                        results.append({"action": action_type, "applied": False, "error": "duplicate_message"})
+                        continue
                     if not self._consume_budget(from_id, "message", 3):
                         results.append({"action": action_type, "applied": False, "error": "message_limit_reached"})
                         continue
+                    seen_set.add(norm_msg)
                     self._execution.send_message(from_id, to_id, msg_text)
                     msg_entry = {
                         "type": "message",

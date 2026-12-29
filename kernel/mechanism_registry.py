@@ -26,6 +26,10 @@ class MechanismRecord:
     activated_round: Optional[int] = None
     canary_report: Optional[Dict[str, Any]] = None
     votes: Optional[Dict[int, bool]] = None  # member_id -> True/False
+    times_triggered: int = 0
+    total_cargo_shifted: float = 0.0
+    total_vitality_shifted: float = 0.0
+    last_triggered_round: Optional[int] = None
 
 
 class MechanismRegistry:
@@ -123,6 +127,8 @@ class MechanismRegistry:
 
     def clear(self) -> None:
         with self._lock:
+            if self._store:
+                self._store.clear_mechanisms()
             self._records.clear()
             self._agent_round_submissions.clear()
 
@@ -146,8 +152,11 @@ class MechanismRegistry:
             rec = self._records[mechanism_id]
             rec.canary_report = canary_report
             has_error = canary_report.get("execution_error") is not None
+            conservation_violated = bool(canary_report.get("conservation_violated")) or (
+                "conservation_violation" in (canary_report.get("divergence_flags") or [])
+            )
             has_divergence = bool(canary_report.get("divergence_flags"))
-            if has_error:
+            if has_error or conservation_violated:
                 rec.status = "canary_error"
             elif has_divergence:
                 rec.status = "canary_flagged"
@@ -179,16 +188,43 @@ class MechanismRegistry:
             return [r for r in self._records.values()
                     if r.status in ("canary_clean", "canary_flagged", "pending_vote")]
 
-    def resolve_votes(self, living_count: int, current_round: int) -> Tuple[List[MechanismRecord], List[MechanismRecord]]:
-        """Check all votable mechanisms and resolve any with majority."""
+    def record_impact(self, mechanism_id: str, round_id: int, applied_deltas: List[Dict[str, Any]]) -> None:
+        """Track cumulative observable impact of an active standing law."""
+        if not applied_deltas:
+            return
         with self._lock:
-            majority = (living_count // 2) + 1
+            rec = self._records.get(mechanism_id)
+            if rec is None:
+                return
+            cargo_vol = sum(abs(float(d.get("cargo_delta", 0.0))) for d in applied_deltas) / 2.0
+            vit_vol = sum(abs(float(d.get("vitality_delta", 0.0))) for d in applied_deltas) / 2.0
+            rec.times_triggered += 1
+            rec.total_cargo_shifted = round(rec.total_cargo_shifted + cargo_vol, 2)
+            rec.total_vitality_shifted = round(rec.total_vitality_shifted + vit_vol, 2)
+            rec.last_triggered_round = int(round_id)
+
+    def resolve_votes(
+        self,
+        living_count: int,
+        current_round: int,
+    ) -> Tuple[List[MechanismRecord], List[MechanismRecord]]:
+        """Check all votable mechanisms and resolve any with 1-citizen-1-vote majority."""
+        with self._lock:
+            total_voters = max(1, int(living_count))
+            majority = (total_voters // 2) + 1
             approved, rejected = [], []
             for rec in list(self._records.values()):
                 if rec.status == "canary_error":
                     rec.status = "rejected"
                     rec.judged_round = current_round
-                    rec.judge_reason = "Canary execution error"
+                    cr = rec.canary_report or {}
+                    if cr.get("execution_error"):
+                        rec.judge_reason = "Canary execution error"
+                    elif cr.get("conservation_violated"):
+                        c_reason = cr.get("conservation_reason") or "cannot create resources from nothing"
+                        rec.judge_reason = f"Conservation violation: {c_reason}"
+                    else:
+                        rec.judge_reason = "Canary execution error"
                     self._persist(rec)
                     rejected.append(rec)
                 elif rec.status in ("canary_clean", "canary_flagged") and not rec.votes:
@@ -202,13 +238,13 @@ class MechanismRegistry:
                     if yes_count >= majority:
                         rec.status = "approved"
                         rec.judged_round = current_round
-                        rec.judge_reason = f"Approved by vote ({yes_count}/{living_count})"
+                        rec.judge_reason = f"Approved by vote ({yes_count}/{total_voters})"
                         self._persist(rec)
                         approved.append(rec)
                     elif no_count >= majority:
                         rec.status = "rejected"
                         rec.judged_round = current_round
-                        rec.judge_reason = f"Rejected by vote ({no_count}/{living_count})"
+                        rec.judge_reason = f"Rejected by vote ({no_count}/{total_voters})"
                         self._persist(rec)
                         rejected.append(rec)
                     # else: stays pending

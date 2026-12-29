@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Dict, Optional, Set
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -74,12 +74,18 @@ def create_app(
         dashboard = STATIC_DIR / "dashboard.html"
         if dashboard.is_file():
             return FileResponse(dashboard)
-        return FileResponse(STATIC_DIR / "index.html")
+        index = STATIC_DIR / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(status_code=404, detail="Dashboard assets not found")
 
     @app.get("/about")
     def serve_about() -> FileResponse:
         """Marketing / agent onboarding page."""
-        return FileResponse(STATIC_DIR / "index.html")
+        index = STATIC_DIR / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(status_code=404, detail="Landing page not found")
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
