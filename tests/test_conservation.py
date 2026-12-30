@@ -14,10 +14,10 @@ import tempfile
 import pytest
 from starlette.testclient import TestClient
 
-from MetaIsland.nodes.canary_node import AgentReviewNode
-from kernel.canary import CanaryRunner
-from kernel.schemas import WorldConfig
-from kernel.world_kernel import WorldKernel
+from llm.MetaIsland.nodes.canary_node import AgentReviewNode
+from llm.kernel.canary import CanaryRunner
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.world_kernel import WorldKernel
 from scripts.agents import ollama_arena as arena
 from scripts.run_server import build_app
 from tests.test_canary_server_pipeline import _open_submissions, _propose, _register_agent, _run_one_sim_round

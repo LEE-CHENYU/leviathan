@@ -13,9 +13,9 @@ Tests cover:
 import tempfile
 import pytest
 
-from MetaIsland.metaIsland import IslandExecution
-from MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
-from kernel.canary import CanaryRunner, CanaryReport
+from llm.MetaIsland.metaIsland import IslandExecution
+from llm.MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
+from llm.kernel.canary import CanaryRunner, CanaryReport
 
 
 # ── Helpers ──────────────────────────────────────────

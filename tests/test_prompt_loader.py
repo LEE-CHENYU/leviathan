@@ -2,7 +2,7 @@
 
 import pytest
 
-from MetaIsland.prompt_loader import get_prompt_loader, PromptLoader
+from llm.MetaIsland.prompt_loader import get_prompt_loader, PromptLoader
 
 
 @pytest.fixture

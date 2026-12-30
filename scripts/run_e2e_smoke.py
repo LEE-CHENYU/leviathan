@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from utils.eval_metrics import combine_round_metrics, EXPECTED_ROUND_METRICS
+from llm.utils.eval_metrics import combine_round_metrics, EXPECTED_ROUND_METRICS
 
 IDEALOGY_TEXT = """
 [Island Ideology]
@@ -39,7 +39,7 @@ The economy is entirely agent-driven. Agents write code to:
 Success depends on creating realistic, mutually beneficial economic systems.
 """.strip()
 
-CONFIG_PATH = ROOT / "config" / "models.yaml"
+CONFIG_PATH = ROOT / "llm" / "config" / "models.yaml"
 _TRUTHY = {"1", "true", "yes", "on"}
 _LLM_ERROR_PREFIX = "llm_"
 _PREFLIGHT_ENV_KEYS = (
@@ -682,7 +682,7 @@ async def run(
     output_dir: Path,
     preflight: dict | None = None,
 ) -> dict:
-    from MetaIsland.metaIsland import IslandExecution
+    from llm.MetaIsland.metaIsland import IslandExecution
 
     output_dir.mkdir(parents=True, exist_ok=True)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")

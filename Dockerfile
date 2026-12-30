@@ -11,14 +11,10 @@ COPY requirements.txt setup.py ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy source
-COPY api/ api/
-COPY kernel/ kernel/
-COPY MetaIsland/ MetaIsland/
-COPY Leviathan/ Leviathan/
-COPY utils/ utils/
-COPY config/ config/
+COPY shared/ shared/
+COPY evolutionary/ evolutionary/
+COPY llm/ llm/
 COPY scripts/ scripts/
-COPY static/ static/
 
 # Install package in editable mode
 RUN pip install --no-cache-dir -e .

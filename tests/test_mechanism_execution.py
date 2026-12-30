@@ -4,7 +4,7 @@ import textwrap
 
 import pytest
 
-from MetaIsland.metaIsland import IslandExecution
+from llm.MetaIsland.metaIsland import IslandExecution
 
 
 def _dedent(code: str) -> str:

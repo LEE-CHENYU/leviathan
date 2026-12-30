@@ -5,10 +5,10 @@ import tempfile
 import pytest
 from starlette.testclient import TestClient
 
-from kernel.execution_sandbox import SandboxContext
-from kernel.schemas import WorldConfig
-from kernel.subprocess_sandbox import SubprocessSandbox
-from kernel.world_kernel import WorldKernel
+from llm.kernel.execution_sandbox import SandboxContext
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.subprocess_sandbox import SubprocessSandbox
+from llm.kernel.world_kernel import WorldKernel
 from scripts.run_server import build_app
 
 
@@ -398,7 +398,7 @@ class TestRoundMapSnapshotsAndScrubber:
         if not shutil.which("node"):
             pytest.skip("node not installed")
 
-        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        html = Path("llm/static/dashboard.html").read_text(encoding="utf-8")
         m = re.search(r"<script>([\s\S]*?)</script>", html)
         assert m is not None, "script tag missing in static/dashboard.html"
         script_src = m.group(1)
@@ -649,7 +649,7 @@ console.log('DASHBOARD_SCRUBBER_OK');
         if not shutil.which("node"):
             pytest.skip("node not installed")
 
-        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        html = Path("llm/static/dashboard.html").read_text(encoding="utf-8")
         m = re.search(r"<script>([\s\S]*?)</script>", html)
         assert m is not None, "script tag missing in static/dashboard.html"
         script_src = m.group(1)
@@ -852,8 +852,8 @@ console.log('DASHBOARD_NAMES_OK');
 class TestRoundScalingAndResponsiveness:
     def test_ephemeral_event_log_evicts_and_recent_is_chronological(self):
         """EventLog bounds _mem even without SQLite and recent() returns latest matching events."""
-        from api.models import EventEnvelope
-        from kernel.event_log import EventLog
+        from llm.api.models import EventEnvelope
+        from llm.kernel.event_log import EventLog
 
         log = EventLog(store=None)
         for i in range(600):
@@ -994,7 +994,7 @@ class TestRoundScalingAndResponsiveness:
         if not shutil.which("node"):
             pytest.skip("node not installed")
 
-        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        html = Path("llm/static/dashboard.html").read_text(encoding="utf-8")
         m = re.search(r"<script>([\s\S]*?)</script>", html)
         assert m is not None
         script_src = m.group(1)
@@ -1141,8 +1141,8 @@ console.log('DASHBOARD_OPT_OK');
         assert "DASHBOARD_OPT_OK" in proc.stdout
 
     def test_admin_reset_clears_persistent_sqlite_store(self, tmp_path):
-        from api.models import EventEnvelope
-        from kernel.store import Store
+        from llm.api.models import EventEnvelope
+        from llm.kernel.store import Store
 
         data_dir = str(tmp_path / "persisted")
         app = build_app(members=4, land_w=8, land_h=8, seed=42, data_dir=data_dir)
@@ -1192,14 +1192,15 @@ console.log('DASHBOARD_OPT_OK');
 
     def test_production_packaging_static_fallback_and_admin_gating(self, tmp_path, monkeypatch):
         from pathlib import Path
-        import api.app as app_module
+        import llm.api.app as app_module
 
         root = Path(__file__).resolve().parents[1]
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
         fly_toml = (root / "fly.toml").read_text(encoding="utf-8")
-        dashboard_html = (root / "static" / "dashboard.html").read_text(encoding="utf-8")
+        dashboard_html = (root / "llm" / "static" / "dashboard.html").read_text(encoding="utf-8")
 
-        assert "COPY static/ static/" in dockerfile
+        assert "COPY llm/ llm/" in dockerfile
+        assert "COPY shared/ shared/" in dockerfile
         assert 'LEVIATHAN_EARLY_SETTLE = "0"' in fly_toml
         assert 'id="btn-pause" onclick="togglePause()" style="display:none"' in dashboard_html
         assert 'id="btn-reset" onclick="resetWorld()" style="display:none"' in dashboard_html

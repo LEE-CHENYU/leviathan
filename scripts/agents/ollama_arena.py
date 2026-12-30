@@ -632,9 +632,9 @@ def validate_mechanism_locally(code: str) -> Optional[str]:
     """Fast local dry-run of LLM mechanism code against a tiny proxy to catch typos & minting before POST."""
     try:
         import math as _math
-        from kernel.canary import _build_probe_state
-        from kernel.conservation import check_deltas_conservation, clamp_member_delta
-        from kernel.engine_proxy import EngineProxy
+        from llm.kernel.canary import _build_probe_state
+        from llm.kernel.conservation import check_deltas_conservation, clamp_member_delta
+        from llm.kernel.engine_proxy import EngineProxy
     except Exception:
         return None
     try:

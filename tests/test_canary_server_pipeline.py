@@ -53,10 +53,10 @@ def _run_one_sim_round(app):
     This replicates the sim loop logic without threading, for deterministic tests.
     """
     import dataclasses
-    from api.models import EventEnvelope
-    from kernel.canary import CanaryRunner
-    from kernel.subprocess_sandbox import SubprocessSandbox
-    from kernel.execution_sandbox import SandboxContext
+    from llm.api.models import EventEnvelope
+    from llm.kernel.canary import CanaryRunner
+    from llm.kernel.subprocess_sandbox import SubprocessSandbox
+    from llm.kernel.execution_sandbox import SandboxContext
 
     kernel = app.state.leviathan["kernel"]
     event_log = app.state.leviathan["event_log"]

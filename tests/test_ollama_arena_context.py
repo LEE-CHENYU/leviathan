@@ -332,7 +332,7 @@ def test_bot_act_updates_journal_from_llm_response():
 
 def test_dynasty_prompt_gating_and_member_proxy_vit_alias():
     """Dynasty bear() cue appears for prosperous/aging allies, not for tight/poor agents, and MemberProxy.vit aliases vitality."""
-    from kernel.engine_proxy import EngineProxy
+    from llm.kernel.engine_proxy import EngineProxy
 
     bot = arena.Bot(arena.PERSONAS[1], "http://localhost:8000", "http://localhost:11434", "test-model")
     bot.member_id = 0

@@ -1,9 +1,18 @@
 from setuptools import setup, find_packages
 
 setup(
-    name='Leviathan',
-    version='0.1',
-    packages=find_packages(),
+    name="Leviathan",
+    version="0.2",
+    packages=find_packages(
+        include=["shared", "shared.*", "evolutionary", "evolutionary.*", "llm", "llm.*"]
+    ),
+    package_data={
+        "shared": ["name_list.txt"],
+        "llm": ["config/*.yaml", "static/*"],
+        "llm.MetaIsland": ["prompts/*.yaml"],
+        "llm.kernel": ["*.yaml"],
+    },
+    include_package_data=True,
     install_requires=[
         "numpy>=1.24.0,<2.0",
         "pandas>=2.0.0,<3.0",
@@ -20,7 +29,12 @@ setup(
         "cryptography>=41.0.0,<44.0",
         "requests>=2.31.0,<3.0",
     ],
-    author='Danyang Chen, Chenyu Li',
-    description='Leviathan: simulator for the evolution of human society',
-    python_requires='>=3.10',
+    entry_points={
+        "console_scripts": [
+            "leviathan-evo=evolutionary.cli:main",
+        ],
+    },
+    author="Danyang Chen, Chenyu Li",
+    description="Leviathan: Evolutionary and LLM-based simulations of emergent social order",
+    python_requires=">=3.10",
 )

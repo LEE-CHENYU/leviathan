@@ -1,10 +1,10 @@
 """Tests for per-member action summaries and interaction data exposure."""
 import pytest
 
-from kernel.schemas import WorldConfig
-from kernel.world_kernel import WorldKernel
-from kernel.execution_sandbox import InProcessSandbox, SandboxContext
-from MetaIsland.metaIsland import IslandExecution
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.world_kernel import WorldKernel
+from llm.kernel.execution_sandbox import InProcessSandbox, SandboxContext
+from llm.MetaIsland.metaIsland import IslandExecution
 
 
 @pytest.fixture
