@@ -77,3 +77,10 @@ python scripts/llm_access_check.py
 - **Deterministic replay is non-negotiable** — same seed + same events must produce identical state hashes (preserve RNG draw order in `shared/` and `llm/MetaIsland/base_*.py`).
 - **Preserve Fly.io deployment contract** — `Dockerfile` copies `shared/`, `evolutionary/`, `llm/`, `scripts/`, installs editable, and runs `python scripts/run_server.py`.
 - **Keep `evolutionary/` zero-LLM** — no OpenAI/API-key/network imports in `shared/` or `evolutionary/`.
+
+## Knowledge Map & Communication Style
+
+- **Plain everyday English up front**: In `lemmata/claims/*.md`, `lemmata/lenses/*.yaml`, and `lemmata/BACKTRACKS.md`, write every **title**, **summary** (main takeaway), **opening paragraph**, **cluster name**, and **edge note** in clear, everyday language—no internal code variable names or unexplained evolutionary-game-theory/graph-theory jargon up front.
+- **Preserve full technical rigor below**: Keep exact equations, order parameters, code anchors, and verified citations under a `### Technical details` section in later paragraphs of each claim.
+- **Paced explanations**: Explain unfamiliar research or design directions one topic per turn in plain words and point to relevant Knowledge Map cards (mirrors `AGENTS.md`).
+- **Remote browser previews over Tailscale**: When launching `scripts/run_sandbox.py` or another local web server on a remote SSH host with Tailscale available, bind to `--host 0.0.0.0` and share the host's Tailscale URL (`http://<tailscale-hostname>:<port>` and `http://<tailscale-ip>:<port>` via `tailscale ip -4`) so the user can view it directly in Safari without an SSH tunnel (do not hardcode personal Tailscale IPs/domains in git).

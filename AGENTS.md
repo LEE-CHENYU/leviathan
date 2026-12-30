@@ -374,3 +374,14 @@ A: Any model works. The persona scripts need no LLM at all. For LLM-powered agen
 | GET | `/v1/world/judge/stats` | No | Judge statistics |
 
 **Auth:** "Yes" = `X-API-Key` header required. "No" = open access.
+
+---
+
+## Repository Research & Knowledge Map Style (For Coding & Research Agents)
+
+When authoring or updating Knowledge Map cards (`lemmata/claims/*.md`), lenses (`lemmata/lenses/*.yaml`), backtracks (`lemmata/BACKTRACKS.md`), or explaining research ideas in this repository:
+
+- **Plain everyday English up front**: Write every card **title**, **summary** (main takeaway), **opening paragraph**, **cluster name**, and **edge note** in clear, everyday language that a smart reader outside evolutionary game theory or graph theory can grasp immediately. Keep internal code identifiers (e.g., `_current_color`, `parameter_influence`, `enable_learning`) and unexplained field jargon (e.g., *percolation*, *chromodynamics*, *sympatric branching*, *asabiya*, *Bourgeois norms*, *OEE*, *ASAL*) out of titles and main takeaways—if a technical term is needed up front, explain it in plain words first.
+- **Keep full technical detail below the fold**: Preserve exact equations, order parameters, code anchors/hooks, and verified DOI/arXiv citations in a `### Technical details` section in later paragraphs inside each claim.
+- **Paced explanations**: When explaining unfamiliar concepts or design directions in conversation, cover one topic per turn in plain words and point to the relevant Knowledge Map cards.
+- **Remote browser previews over Tailscale**: When launching `scripts/run_sandbox.py` or another local dev server on a remote SSH host where Tailscale is available, bind to `--host 0.0.0.0` (keeping `127.0.0.1` reachable too) and give the host's Tailscale URL (`http://<tailscale-hostname>:<port>` and `http://<tailscale-ip>:<port>` via `tailscale ip -4`) so the user can open it directly in Safari without an SSH tunnel. Never commit personal Tailscale IPs or tailnet suffixes to the repo.

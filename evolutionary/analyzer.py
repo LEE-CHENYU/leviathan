@@ -28,17 +28,18 @@ class Analyzer:
         self.island = island
         self.path: Optional[str] = None
         self.param_label_list: List[str] = _default_param_labels()
+        self.expected_dim: int = len(Member._DECISION_NAMES) * len(Member._DECISION_INPUT_NAMES)
         self.pca_components: Optional[np.ndarray] = None
-        self.monster_array: np.ndarray = np.empty((0, len(self.param_label_list)))
+        self.monster_array: np.ndarray = np.empty((0, self.expected_dim))
         if self.island.current_members:
             self.param_transform()
 
     # ── Gene matrix & lightweight emergent-order statistics ──────────────────
 
     def param_transform(self) -> np.ndarray:
-        """Stack every living member's 5 decision gene vectors into an (N, 105) matrix."""
+        """Stack every living member's 5 decision gene vectors into an (N, expected_dim) matrix."""
         if not self.island.current_members:
-            self.monster_array = np.empty((0, len(self.param_label_list)))
+            self.monster_array = np.empty((0, self.expected_dim))
             return self.monster_array
         self.monster_array = np.vstack(
             [member.genome_vector() for member in self.island.current_members]
@@ -69,22 +70,41 @@ class Analyzer:
             "group_sizes": sizes,
         }
 
-    def clear_graph(self):
+    def clear_adjacency(self, refresh: bool = False) -> Dict[int, List[int]]:
+        """Build a zero-dependency adjacency map (`surviver_id -> [target_surviver_id, ...]`).
+
+        By default (`refresh=False`), reads cached `member.current_clear_list` without
+        calling `_get_neighbors`, leaving `island._rng` completely untouched.
+        """
+        adj: Dict[int, List[int]] = {}
+        for member in self.island.current_members:
+            if refresh:
+                self.island._get_neighbors(member, backend="inner product")
+            neighbors: List[int] = []
+            seen = set()
+            for target_id in member.current_clear_list:
+                if 0 <= target_id < len(self.island.all_members):
+                    target = self.island.all_members[target_id]
+                    if target.surviver_id is not None and target.surviver_id not in seen:
+                        seen.add(target.surviver_id)
+                        neighbors.append(int(target.surviver_id))
+            adj[int(member.surviver_id)] = neighbors
+        return adj
+
+    def clear_graph(self, refresh: bool = False):
         """Build a NetworkX directed graph of passage-clearance relationships."""
         import networkx as nx
 
+        adj = self.clear_adjacency(refresh=refresh)
         graph = nx.DiGraph()
-        for member in self.island.current_members:
-            graph.add_node(member.surviver_id)
-            self.island._get_neighbors(member, backend="inner product")
-            for target_id in member.current_clear_list:
-                target = self.island.all_members[target_id]
-                if target.surviver_id is not None:
-                    graph.add_edge(member.surviver_id, target.surviver_id)
+        for src, targets in adj.items():
+            graph.add_node(src)
+            for dst in targets:
+                graph.add_edge(src, dst)
         return graph
 
-    def clear_degree(self):
-        return self.clear_graph().degree()
+    def clear_degree(self, refresh: bool = False):
+        return self.clear_graph(refresh=refresh).degree()
 
     # ── Clustering, PCA & optional audio/visual diagnostics ──────────────────
 

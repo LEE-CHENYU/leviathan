@@ -4,13 +4,23 @@ setup(
     name="Leviathan",
     version="0.2",
     packages=find_packages(
-        include=["shared", "shared.*", "evolutionary", "evolutionary.*", "llm", "llm.*"]
+        include=[
+            "shared",
+            "shared.*",
+            "evolutionary",
+            "evolutionary.*",
+            "llm",
+            "llm.*",
+            "sandbox",
+            "sandbox.*",
+        ]
     ),
     package_data={
         "shared": ["name_list.txt"],
         "llm": ["config/*.yaml", "static/*"],
         "llm.MetaIsland": ["prompts/*.yaml"],
         "llm.kernel": ["*.yaml"],
+        "sandbox": ["static/*"],
     },
     include_package_data=True,
     install_requires=[
@@ -32,6 +42,7 @@ setup(
     entry_points={
         "console_scripts": [
             "leviathan-evo=evolutionary.cli:main",
+            "leviathan-sandbox=sandbox.app:main",
         ],
     },
     author="Danyang Chen, Chenyu Li",

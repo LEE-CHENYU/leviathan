@@ -14,3 +14,14 @@ execution_histories/
 .mypy_cache
 *.md
 !requirements.txt
+lemmata/
+.lemmata/
+runs/
+sandbox/
+*.h5
+*.hdf5
+*.npz
+*.zarr/
+*.ckpt
+*.jld2
+

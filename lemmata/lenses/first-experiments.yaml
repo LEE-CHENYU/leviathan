@@ -1,0 +1,21 @@
+id: first-experiments
+title: 'Start Here: Quick Fixes to Playable Sandbox'
+spine:
+- A-01
+- A-02
+- D-01
+- V-01
+appendix:
+- A-03
+- D-02
+- Q-01
+- Q-02
+- Q-09
+- Q-10
+deferred_clusters:
+- cluster: Societies And Geography
+  reason: Big picture card D-02 stays visible via V-01; deeper questions Q-03..Q-06
+    live in the science lens.
+- cluster: Keeping Evolution Alive
+  reason: Long-run freshness tests run after the quick fixes and live playable canvas
+    are working.

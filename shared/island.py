@@ -18,6 +18,58 @@ from shared.save import path_decorator
 from shared.settings import name_list
 
 
+def _compute_l1_hellinger_overlap_matrix(relationship: np.ndarray) -> np.ndarray:
+    """Compute exact pairwise L1-normalized Hellinger overlap matrix in O(N^2) via BLAS.
+
+    For every pair (i, j) with i != j, indices i and j are excluded from both vectors
+    BEFORE L1 normalization, matching the exact per-pair formula:
+        (t_rr + t_rc + t_cr + t_cc) / 4.0
+    where each term is sum_{k not in {i, j}} sqrt(max(p_k * q_k, 0)) over L1-normalized
+    row/column vectors, strictly in [0.0, 1.0].
+    """
+    n = relationship.shape[0]
+    if n <= 2:
+        return np.zeros((n, n), dtype=np.float64)
+
+    mat = np.nan_to_num(np.asarray(relationship, dtype=np.float64), nan=0.0, copy=True)
+    np.fill_diagonal(mat, 0.0)
+
+    abs_mat = np.abs(mat)
+    row_l1 = np.sum(abs_mat, axis=1)  # shape (N,)
+    col_l1 = np.sum(abs_mat, axis=0)  # shape (N,)
+
+    # Exact L1 norms for each pair (i, j) after zeroing both i and j (diagonal is already 0)
+    l_u_row = np.maximum(row_l1[:, None] - abs_mat, 0.0)       # ||mat[i, \ {i, j}]||_1
+    l_u_col = np.maximum(col_l1[:, None] - abs_mat.T, 0.0)     # ||mat[\ {i, j}, i]||_1
+    l_v_row = np.maximum(row_l1[None, :] - abs_mat.T, 0.0)     # ||mat[j, \ {i, j}]||_1
+    l_v_col = np.maximum(col_l1[None, :] - abs_mat, 0.0)       # ||mat[\ {i, j}, j]||_1
+
+    # Exact algebraic split: sqrt(max(a*b, 0)) = sqrt(a+)*sqrt(b+) + sqrt(a-)*sqrt(b-)
+    # Because diag(mat) == 0, k=i and k=j contribute identically 0 to all 4 products.
+    p_pos = np.sqrt(np.maximum(mat, 0.0))
+    p_neg = np.sqrt(np.maximum(-mat, 0.0))
+
+    s_rr = (p_pos @ p_pos.T) + (p_neg @ p_neg.T)
+    s_rc = (p_pos @ p_pos) + (p_neg @ p_neg)
+    s_cr = s_rc.T
+    s_cc = (p_pos.T @ p_pos) + (p_neg.T @ p_neg)
+
+    def _safe_term(numer: np.ndarray, l_p: np.ndarray, l_q: np.ndarray) -> np.ndarray:
+        denom = np.sqrt(l_p * l_q)
+        out = np.zeros_like(numer, dtype=np.float64)
+        np.divide(numer, denom, out=out, where=denom > 0.0)
+        return np.clip(out, 0.0, 1.0)
+
+    t1 = _safe_term(s_rr, l_u_row, l_v_row)
+    t2 = _safe_term(s_rc, l_u_row, l_v_col)
+    t3 = _safe_term(s_cr, l_u_col, l_v_row)
+    t4 = _safe_term(s_cc, l_u_col, l_v_col)
+
+    overlap = (t1 + t2 + t3 + t4) / 4.0
+    np.fill_diagonal(overlap, 0.0)
+    return overlap
+
+
 class IslandBase:
     """Base population & relationship-matrix container shared by all Leviathan simulations."""
 
@@ -46,6 +98,7 @@ class IslandBase:
         self.all_members: List[MemberBase] = []
         self.current_members: List[MemberBase] = []
         self.relationship_dict: Dict[str, np.ndarray] = {}
+        self._overlap_cache: Optional[Dict[str, np.ndarray]] = None
 
     # ── Member lookups & reference resolution ────────────────────────────────
 
@@ -214,10 +267,25 @@ class IslandBase:
                 appended_rela_rows=appended_rela_rows,
                 appended_rela_columns=appended_rela_columns,
             )
+            self.invalidate_overlap_cache()
         if drop:
             self._member_list_drop(drop=drop)
+            self.invalidate_overlap_cache()
 
-    # ── Relationship matrix math ─────────────────────────────────────────────
+    # ── Relationship matrix math & vectorized overlap cache ──────────────────
+
+    def invalidate_overlap_cache(self) -> None:
+        """Clear cached pairwise relationship overlap matrices."""
+        self._overlap_cache = None
+
+    def refresh_overlap_cache(self) -> None:
+        """Precompute exact L1-normalized Hellinger overlap matrices for all relationship keys."""
+        cache: Dict[str, np.ndarray] = {}
+        for key, relationship in self.relationship_dict.items():
+            if relationship is None:
+                continue
+            cache[key] = _compute_l1_hellinger_overlap_matrix(relationship)
+        self._overlap_cache = cache
 
     def _overlap_of_relations(
         self,
@@ -225,29 +293,54 @@ class IslandBase:
         object: MemberBase,
         normalize: bool = True,
     ) -> List[float]:
-        """Compute structural overlap between two members' relationship vectors."""
+        """Compute L1-normalized Hellinger structural overlap between two members' relations."""
+        pri_idx = principal.surviver_id
+        obj_idx = object.surviver_id
+        if pri_idx is None or obj_idx is None or pri_idx == obj_idx:
+            return [0.0 for _ in self.relationship_dict]
 
-        def _normalize(arr: np.ndarray):
-            arr[principal.surviver_id] = 0
-            arr[object.surviver_id] = 0
-            norm = np.linalg.norm(arr)
-            if norm == 0:
-                return 0
-            return arr / norm if normalize else arr
+        cache = getattr(self, "_overlap_cache", None)
+        if normalize and cache is not None and len(cache) == len(self.relationship_dict):
+            overlaps: List[float] = []
+            valid = True
+            for key in self.relationship_dict.keys():
+                mat = cache.get(key)
+                if mat is None or pri_idx >= mat.shape[0] or obj_idx >= mat.shape[1]:
+                    valid = False
+                    break
+                overlaps.append(float(mat[pri_idx, obj_idx]))
+            if valid:
+                return overlaps
+
+        def _prepare(arr: np.ndarray) -> np.ndarray:
+            vec = np.nan_to_num(np.asarray(arr, dtype=np.float64), nan=0.0, copy=True)
+            vec[pri_idx] = 0.0
+            vec[obj_idx] = 0.0
+            if not normalize:
+                return vec
+            norm = float(np.sum(np.abs(vec)))
+            if norm <= 0.0:
+                return np.zeros_like(vec, dtype=np.float64)
+            return vec / norm
 
         overlaps = []
         for relationship in list(self.relationship_dict.values()):
-            pri_row = _normalize(relationship[principal.surviver_id, :].copy())
-            pri_col = _normalize(relationship[:, principal.surviver_id].copy())
-            obj_row = _normalize(relationship[object.surviver_id, :].copy())
-            obj_col = _normalize(relationship[:, object.surviver_id].copy())
+            if relationship is None or relationship.shape[0] <= 2:
+                overlaps.append(0.0)
+                continue
+            pri_row = _prepare(relationship[pri_idx, :])
+            pri_col = _prepare(relationship[:, pri_idx])
+            obj_row = _prepare(relationship[obj_idx, :])
+            obj_col = _prepare(relationship[:, obj_idx])
 
-            overlaps.append(
-                np.sum(np.sqrt(np.maximum(pri_row * obj_row, 0)))
-                + np.sum(np.sqrt(np.maximum(pri_row * obj_col, 0)))
-                + np.sum(np.sqrt(np.maximum(pri_col * obj_row, 0)))
-                + np.sum(np.sqrt(np.maximum(pri_col * obj_col, 0))) / 4
-            )
+            t1 = float(np.sum(np.sqrt(np.maximum(pri_row * obj_row, 0.0))))
+            t2 = float(np.sum(np.sqrt(np.maximum(pri_row * obj_col, 0.0))))
+            t3 = float(np.sum(np.sqrt(np.maximum(pri_col * obj_row, 0.0))))
+            t4 = float(np.sum(np.sqrt(np.maximum(pri_col * obj_col, 0.0))))
+            val = (t1 + t2 + t3 + t4) / 4.0
+            if normalize:
+                val = float(np.clip(val, 0.0, 1.0))
+            overlaps.append(float(val))
         return overlaps
 
     def _relations_w_normalize(
@@ -284,6 +377,7 @@ class IslandBase:
             )
         relationship = self.relationship_dict[relationship_name]
         relationship[member_1.surviver_id, member_2.surviver_id] += add_value
+        self.invalidate_overlap_cache()
 
 
 class GridIslandBase(IslandBase):
@@ -425,7 +519,7 @@ class GridIslandBase(IslandBase):
         )
 
     def _maintain_neighbor_list(self, member: IslandMemberBase) -> None:
-        """Prune dead neighbors and occupied tiles from cached neighbor lists."""
+        """Prune dead neighbors and occupied/impassable tiles from cached neighbor lists."""
         member.current_clear_list = [
             neighbor
             for neighbor in member.current_clear_list
@@ -443,7 +537,9 @@ class GridIslandBase(IslandBase):
             and not self.all_members[neighbor[1]].autopsy()
         ]
         member.current_empty_loc_list = [
-            loc for loc in member.current_empty_loc_list if self.land[loc] is None
+            loc
+            for loc in member.current_empty_loc_list
+            if self.land[loc] is None and bool(self.land.passable[loc])
         ]
 
     def _convert_id_list_to_member_list(
@@ -463,6 +559,8 @@ class GridIslandBase(IslandBase):
     # ── Death & recording ────────────────────────────────────────────────────
 
     def declare_dead(self, member: IslandMemberBase) -> None:
+        if member.surviver_id is None or member not in self.current_members:
+            return
         for loc in member.owned_land.copy():
             self._discard_land(member, loc)
         self.member_list_modify(drop=[member])

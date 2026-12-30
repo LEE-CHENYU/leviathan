@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evolutionary Leviathan — Living Island Sandbox</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23080c14'/%3E%3Cpolygon points='12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5' fill='rgba(56,189,248,0.18)' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Ccircle cx='12' cy='12' r='3.4' fill='%2338bdf8'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <!-- Top Header & Transport Bar -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none">
+            <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="1.8" fill="rgba(56,189,248,0.14)"/>
+            <circle cx="12" cy="12" r="3.4" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-title">Leviathan</span>
+          <span id="connBadge" class="conn-badge conn-connecting" title="Live connection status">Connecting…</span>
+        </div>
+      </div>
+
+      <nav class="mode-switcher" role="tablist" aria-label="Workspace view">
+        <button id="modePetri" class="mode-tab active" data-mode="petri" role="tab" aria-selected="true">
+          Petri Dish
+        </button>
+        <button id="modeMultiverse" class="mode-tab" data-mode="multiverse" role="tab" aria-selected="false">
+          16-World Wall
+        </button>
+        <button id="modeTour" class="mode-tab" data-mode="tour" role="tab" aria-selected="false">
+          Guided Tour
+        </button>
+      </nav>
+
+      <div class="topbar-controls">
+        <div class="transport-group">
+          <button id="btnPlayPause" type="button" class="btn btn-primary" title="Play or pause simulation (Space)">
+            <span id="playPauseIcon" class="btn-icon">▶</span>
+            <span id="playPauseLabel">Play</span>
+          </button>
+          <button id="btnStep" type="button" class="btn btn-ghost" title="Advance one round (.)">Step</button>
+          <button id="btnReset" type="button" class="btn btn-ghost" title="Start a fresh island">Reset</button>
+        </div>
+
+        <label class="speed-control" for="speedSlider" title="Simulation speed in rounds per second">
+          <span class="speed-label">Speed</span>
+          <input id="speedSlider" type="range" min="1" max="30" step="1" value="10" />
+          <span id="speedValue" class="tabular">10/s</span>
+        </label>
+
+        <div class="kpi-strip" aria-label="Island summary">
+          <div class="kpi-pill" title="Current simulation round">
+            <span class="kpi-label">Round</span>
+            <span id="kpiRound" class="kpi-value tabular">0</span>
+          </div>
+          <div class="kpi-pill" title="Living creatures on the island">
+            <span class="kpi-label">Alive</span>
+            <span id="kpiPop" class="kpi-value tabular">0</span>
+          </div>
+          <div class="kpi-pill" title="Distinct team colors active now">
+            <span class="kpi-label">Teams</span>
+            <span id="kpiTeams" class="kpi-value tabular">0</span>
+          </div>
+          <div class="kpi-pill" title="Share of neighbor pairs allowing open passage">
+            <span class="kpi-label">Open</span>
+            <span id="kpiOpen" class="kpi-value tabular">0%</span>
+          </div>
+          <div class="kpi-pill" title="Current seasonal harvest multiplier">
+            <span class="kpi-label">Harvest</span>
+            <span id="kpiSeason" class="kpi-value tabular">100%</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Petri Dish & Guided Tour Workspace -->
+    <main id="petriWorkspace" class="workspace petri-workspace">
+      <!-- Left Dock: God-Mode Tools, Specimen Freezer & World Laws -->
+      <aside class="dock-left panel">
+        <div class="dock-tabs" role="tablist" aria-label="Sandbox controls">
+          <button id="dockTabTools" class="dock-tab active" data-dock="tools" role="tab" aria-selected="true">
+            God Tools
+          </button>
+          <button id="dockTabLaws" class="dock-tab" data-dock="laws" role="tab" aria-selected="false">
+            World Laws
+          </button>
+        </div>
+
+        <!-- Tab 1: God Tools + Specimen Freezer -->
+        <section id="dockPanelTools" class="dock-pane active">
+          <div class="section-head">
+            <h2>Cursor Mode</h2>
+            <span class="hint-key">Esc = Inspect</span>
+          </div>
+
+          <div id="brushGrid" class="brush-grid" role="group" aria-label="Cursor mode and island painting brushes">
+            <button class="brush-btn brush-btn-inspect brush-btn-wide active" data-brush="inspect" title="Default mode: hover tiles to see what they are, click any creature to open its Glass Brain">
+              <span class="brush-dot dot-cyan"></span>
+              <span class="brush-btn-copy">
+                <span class="brush-btn-title">Inspect Creatures</span>
+                <span class="brush-btn-sub">Click map for Glass Brain</span>
+              </span>
+              <span class="brush-default-tag">Default</span>
+            </button>
+
+            <div class="brush-subhead">Paint &amp; Drop Brushes</div>
+
+            <button class="brush-btn" data-brush="wall" title="Raise impassable mountain ridges">
+              <span class="brush-dot dot-slate"></span>
+              <span>Mountain Wall</span>
+            </button>
+            <button class="brush-btn" data-brush="pass" title="Carve a walkable pass through mountains">
+              <span class="brush-dot dot-stone"></span>
+              <span>Carve Pass</span>
+            </button>
+            <button class="brush-btn" data-brush="oasis" title="Paint lush high-fertility farmland">
+              <span class="brush-dot dot-emerald"></span>
+              <span>Fertile Oasis</span>
+            </button>
+            <button class="brush-btn" data-brush="desert" title="Dry out soil into barren sand">
+              <span class="brush-dot dot-amber"></span>
+              <span>Desert</span>
+            </button>
+            <button class="brush-btn" data-brush="famine" title="Drain food and health across an area">
+              <span class="brush-dot dot-rose"></span>
+              <span>Famine</span>
+            </button>
+            <button class="brush-btn" data-brush="clear_bridge" title="Build mutual trust and open borders locally">
+              <span class="brush-dot dot-sky"></span>
+              <span>Open Bridge</span>
+            </button>
+            <button class="brush-btn" data-brush="iron_curtain" title="Spark grudges and slam local borders shut">
+              <span class="brush-dot dot-crimson"></span>
+              <span>Iron Curtain</span>
+            </button>
+            <button class="brush-btn" data-brush="drop_archetype" title="Drop a freshly engineered mutant onto any tile">
+              <span class="brush-dot dot-violet"></span>
+              <span>Drop Mutant</span>
+            </button>
+          </div>
+
+          <div id="brushSizeWrap" class="control-block">
+            <label class="field-row" for="brushSizeSlider">
+              <span>Brush Size</span>
+              <span id="brushSizeValue" class="tabular">1.5 tiles</span>
+            </label>
+            <input id="brushSizeSlider" type="range" min="0.5" max="4.5" step="0.5" value="1.5" />
+          </div>
+
+          <div id="mutantPickerWrap" class="control-block hidden">
+            <label class="field-label" for="mutantSelect">Mutant Personality</label>
+            <select id="mutantSelect" class="select-input">
+              <option value="raider">Raider — Aggressive plunderer</option>
+              <option value="trader">Trader — Generous bridge-builder</option>
+              <option value="parochial_altruist">Tribe Defender — Loyal to own team</option>
+              <option value="trojan_betrayer">Trojan Betrayer — Insider wolf</option>
+              <option value="builder">Builder — Steady land grower</option>
+            </select>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Specimen Freezer -->
+          <div class="section-head">
+            <h2>Specimen Freezer</h2>
+            <span id="freezerCount" class="count-pill tabular">0</span>
+          </div>
+          <p class="micro-copy">
+            Save standout creatures from the Glass Brain, clone them back onto the map, or pit champions head-to-head.
+          </p>
+
+          <div id="freezerList" class="freezer-list">
+            <div class="empty-note">No frozen creatures yet. Click a creature on the map and press Freeze Specimen.</div>
+          </div>
+
+          <button id="btnChampionsArena" class="btn btn-accent btn-full" disabled title="Pit 2 or more frozen specimens against each other on a fresh arena">
+            Stage Champions Arena
+          </button>
+        </section>
+
+        <!-- Tab 2: World Laws & New World Setup -->
+        <section id="dockPanelLaws" class="dock-pane">
+          <div class="section-head">
+            <h2>New World Setup</h2>
+          </div>
+
+          <div class="setup-grid">
+            <label class="field-stack" for="presetSelect">
+              <span class="field-label">World Preset</span>
+              <select id="presetSelect" class="select-input">
+                <option value="modern">Modern Balanced</option>
+                <option value="silk_road">Silk Roads</option>
+                <option value="tribal_wars">Tribal Wars</option>
+                <option value="mountain_divide">Mountain Divide</option>
+                <option value="classic">Legacy Classic</option>
+              </select>
+            </label>
+
+            <label class="field-stack" for="terrainSelect">
+              <span class="field-label">Island Geography</span>
+              <select id="terrainSelect" class="select-input">
+                <option value="oases">Fertile Oases</option>
+                <option value="flat">Open Plains</option>
+                <option value="mountain_split">Mountain Divide</option>
+                <option value="archipelago">Island Chain</option>
+                <option value="gradient">North-South Gradient</option>
+              </select>
+            </label>
+
+            <div class="field-pair">
+              <label class="field-stack" for="seedInput">
+                <span class="field-label">World Seed</span>
+                <input id="seedInput" class="text-input tabular" type="number" value="42" min="0" max="999999" />
+              </label>
+              <label class="field-stack" for="sizeSelect">
+                <span class="field-label">Island Size</span>
+                <select id="sizeSelect" class="select-input">
+                  <option value="18">Small (18×18)</option>
+                  <option value="24" selected>Medium (24×24)</option>
+                  <option value="32">Large (32×32)</option>
+                </select>
+              </label>
+            </div>
+
+            <button id="btnApplyWorld" class="btn btn-primary btn-full">
+              Launch New Island
+            </button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="section-head">
+            <h2>Live World Laws</h2>
+            <span class="live-tag">Instant</span>
+          </div>
+          <p class="micro-copy">
+            Tune rules on the fly without resetting history.
+          </p>
+
+          <div id="lawsForm" class="laws-form">
+            <label class="toggle-row" title="Let creatures tell whether a neighbor shares their team banner">
+              <span>Team Color Sight</span>
+              <input id="law_color_visible" type="checkbox" data-law="color_visible" />
+            </label>
+
+            <label class="toggle-row" title="Founders who betray their own team hoist a brand-new banner color">
+              <span>Rebel Banner</span>
+              <input id="law_fresh_schism_color" type="checkbox" data-law="fresh_schism_color" />
+            </label>
+
+            <label class="toggle-row" title="Raiders immediately claim a conquered neighbor's tile">
+              <span>Instant Land Grab</span>
+              <input id="law_immediate_conquest" type="checkbox" data-law="immediate_conquest" />
+            </label>
+
+            <label class="toggle-row" title="Allow any instinct to evolve freely between friendly and hostile">
+              <span>Unconstrained Mind</span>
+              <input id="law_free_genome_bounds" type="checkbox" data-law="free_genome_bounds" />
+            </label>
+
+            <label class="field-stack" for="law_learning_mode" title="Whether creatures adapt during their own lifetime and pass lessons to children">
+              <span class="field-label">Learning Mode</span>
+              <select id="law_learning_mode" class="select-input" data-law="learning_mode">
+                <option value="none">Instinct Only</option>
+                <option value="baldwin">Learn in Life (Not Inherited)</option>
+                <option value="lamarckian">Pass Down Lessons</option>
+              </select>
+            </label>
+
+            <div class="law-slider-row" title="Share of stolen food kept by the raider rather than destroyed">
+              <div class="field-row">
+                <label for="law_loot_efficiency">Raid Loot Share</label>
+                <span id="val_loot_efficiency" class="tabular">75%</span>
+              </div>
+              <input id="law_loot_efficiency" type="range" min="0" max="1" step="0.05" value="0.75" data-law="loot_efficiency" />
+            </div>
+
+            <div class="law-slider-row" title="Health energy spent every time a creature launches a raid">
+              <div class="field-row">
+                <label for="law_attack_cost">Raid Energy Cost</label>
+                <span id="val_attack_cost" class="tabular">2.0</span>
+              </div>
+              <input id="law_attack_cost" type="range" min="0" max="6" step="0.25" value="2.0" data-law="attack_cost" />
+            </div>
+
+            <div class="law-slider-row" title="Counter-attack damage dealt when a defender survives a raid">
+              <div class="field-row">
+                <label for="law_retaliation_rate">Fight-Back Risk</label>
+                <span id="val_retaliation_rate" class="tabular">25%</span>
+              </div>
+              <input id="law_retaliation_rate" type="range" min="0" max="0.6" step="0.05" value="0.25" data-law="retaliation_rate" />
+            </div>
+
+            <div class="law-slider-row" title="Extra food created by peaceful trade gifts">
+              <div class="field-row">
+                <label for="law_trade_synergy">Trade Bonus</label>
+                <span id="val_trade_synergy" class="tabular">1.15×</span>
+              </div>
+              <input id="law_trade_synergy" type="range" min="1.0" max="1.6" step="0.05" value="1.15" data-law="trade_synergy" />
+            </div>
+
+            <div class="law-slider-row" title="How strongly receiving a gift persuades a neighbor toward the giver's outlook">
+              <div class="field-row">
+                <label for="law_parameter_influence">Gift Persuasion</label>
+                <span id="val_parameter_influence" class="tabular">0.05</span>
+              </div>
+              <input id="law_parameter_influence" type="range" min="0" max="0.25" step="0.01" value="0.05" data-law="parameter_influence" />
+            </div>
+
+            <div class="law-slider-row" title="Chance that a gift receiver adopts the giver's team banner">
+              <div class="field-row">
+                <label for="law_color_adopt_prob">Team Color Pull</label>
+                <span id="val_color_adopt_prob" class="tabular">100%</span>
+              </div>
+              <input id="law_color_adopt_prob" type="range" min="0" max="1" step="0.05" value="1.0" data-law="color_adopt_prob" />
+            </div>
+
+            <div class="law-slider-row" title="Minimum rounds a creature keeps its team banner before gifts can pull it to another team">
+              <div class="field-row">
+                <label for="law_color_cooldown">Team Loyalty</label>
+                <span id="val_color_cooldown" class="tabular">5r</span>
+              </div>
+              <input id="law_color_cooldown" type="range" min="0" max="12" step="1" value="5" data-law="color_cooldown" />
+            </div>
+
+            <div class="law-slider-row" title="How much newborn personalities drift from their parents">
+              <div class="field-row">
+                <label for="law_mutation_sigma">Birth Noise</label>
+                <span id="val_mutation_sigma" class="tabular">0.08</span>
+              </div>
+              <input id="law_mutation_sigma" type="range" min="0" max="0.25" step="0.01" value="0.08" data-law="mutation_sigma" />
+            </div>
+
+            <div class="law-slider-row" title="Strength of recurring harvest booms and lean winters">
+              <div class="field-row">
+                <label for="law_seasonal_amplitude">Seasons</label>
+                <span id="val_seasonal_amplitude" class="tabular">15%</span>
+              </div>
+              <input id="law_seasonal_amplitude" type="range" min="0" max="0.45" step="0.05" value="0.15" data-law="seasonal_amplitude" />
+            </div>
+
+            <div class="law-slider-row" title="Higher hesitation makes creatures slower to raid, trade, or open borders">
+              <div class="field-row">
+                <label for="law_decision_threshold">Action Hesitation</label>
+                <span id="val_decision_threshold" class="tabular">1.00</span>
+              </div>
+              <input id="law_decision_threshold" type="range" min="0.2" max="1.8" step="0.05" value="1.0" data-law="decision_threshold" />
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Center Interactive Stage -->
+      <section class="center-stage">
+        <!-- Collapsible Guided Tour Drawer (visible in Tour mode) -->
+        <div id="tourDrawer" class="tour-drawer hidden" aria-live="polite">
+          <div class="tour-header">
+            <div id="tourChapterPills" class="tour-pills"></div>
+            <div class="tour-nav">
+              <button id="btnTourPrev" class="btn btn-ghost btn-xs">Prev</button>
+              <button id="btnTourNext" class="btn btn-primary btn-xs">Next</button>
+              <button id="btnTourClose" class="btn btn-ghost btn-xs" title="Return to free Petri Dish mode">Exit Tour</button>
+            </div>
+          </div>
+          <div class="tour-body">
+            <div class="tour-copy">
+              <h3 id="tourTitle" class="tour-title">Chapter 1: Neighbors &amp; Raids</h3>
+              <p id="tourSummary" class="tour-summary"></p>
+            </div>
+            <div id="tourWorldNote" class="tour-world-note hidden"></div>
+          </div>
+        </div>
+
+        <!-- Lens & Overlay Bar -->
+        <div class="lens-bar">
+          <div id="lensGroup" class="lens-pills" role="group" aria-label="Map lenses">
+            <button class="lens-pill active" data-lens="empires" title="See team territories, borders, and creature homes (Key 1)">
+              <kbd>1</kbd> Empires &amp; Borders
+            </button>
+            <button class="lens-pill" data-lens="silk_roads" title="Highlight open-border trade corridors and hubs (Key 2)">
+              <kbd>2</kbd> Silk Roads
+            </button>
+            <button class="lens-pill" data-lens="drama" title="Focus on live raids, gifts, births, and schisms (Key 3)">
+              <kbd>3</kbd> Live Drama
+            </button>
+            <button class="lens-pill" data-lens="genes" title="X-ray hidden instincts: Red = Raider, Green = Gifter, Blue = Open Borders (Key 4)">
+              <kbd>4</kbd> Secret Personalities
+            </button>
+            <button class="lens-pill" data-lens="heat" title="See where borders change hands most often (Key 5)">
+              <kbd>5</kbd> Border Heat
+            </button>
+          </div>
+
+          <div class="overlay-toggles" aria-label="Map overlays">
+            <label class="chip-toggle" title="Draw open-border trade corridors over the active map lens">
+              <input id="chkOverlaySilk" type="checkbox" />
+              <span>+ Silk Roads</span>
+            </label>
+            <label class="chip-toggle" title="Animate live trades, raids, births, and schisms over the active lens">
+              <input id="chkOverlaySparks" type="checkbox" checked />
+              <span>+ Live Sparks</span>
+            </label>
+            <label class="chip-toggle" title="Show a faded wrap-around border so you can see how opposite edges connect">
+              <input id="chkWrapMargin" type="checkbox" />
+              <span>Wrap Edge</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Slim Non-Occluding Mode & Replay Status Bar (sits above canvas, never covers map tiles) -->
+        <div class="stage-status-strip">
+          <div id="activeBrushBadge" class="mode-bar-pill mode-inspect">
+            <span id="activeBrushDot" class="pill-dot"></span>
+            <span id="activeBrushText" class="mode-bar-text">Inspect Mode — hover any tile for info · click a creature for Glass Brain</span>
+            <button id="btnBackToInspect" class="btn-pill-exit hidden" type="button" title="Switch back to Inspect Mode (Esc)">
+              ← Back to Inspect (Esc)
+            </button>
+          </div>
+
+          <div id="replayBanner" class="replay-pill hidden">
+            <span id="replayBannerText" class="tabular">Instant Replay — Round 0</span>
+            <button id="btnReturnLive" class="btn btn-primary btn-xs">Return to Live</button>
+          </div>
+        </div>
+
+        <!-- Main Interactive Map Canvas Container -->
+        <div id="canvasStage" class="canvas-stage" data-tool-mode="inspect">
+          <canvas id="islandCanvas" class="island-canvas" aria-label="Interactive Living Island Map"></canvas>
+
+          <!-- Floating Rich Plain-English Tile Hover Tooltip -->
+          <div id="mapTooltip" class="map-tooltip hidden" role="status"></div>
+        </div>
+
+        <!-- Always-Visible Adaptive Map Key / Legend Bar -->
+        <div id="mapLegendBar" class="map-legend-bar panel" aria-label="Map Key">
+          <div class="legend-bar-top">
+            <span class="legend-kicker">Map Key</span>
+            <span id="legendLensName" class="legend-lens-name">Empires &amp; Borders</span>
+            <span id="legendLensHint" class="legend-lens-hint">Colored blocks = claimed land · dark tiles = unclaimed earth · ringed dots = creature homes</span>
+            <span id="legendContextBadge" class="legend-context-badge hidden"></span>
+          </div>
+          <div id="legendItems" class="legend-items-row">
+            <span class="legend-chip"><i class="legend-sw legend-sw--swatch sw-territory"></i><span>Claimed Territory</span></span>
+            <span class="legend-chip"><i class="legend-sw legend-sw--creature sw-home"></i><span>Creature Home (ring = health)</span></span>
+            <span class="legend-chip"><i class="legend-sw legend-sw--border sw-border-team"></i><span>Team Border</span></span>
+            <span class="legend-chip"><i class="legend-sw legend-sw--swatch sw-empty"></i><span>Unclaimed Land</span></span>
+          </div>
+          <div id="legendEmpires" class="legend-empires-row hidden" aria-label="Top teams on the island"></div>
+        </div>
+
+        <!-- Bottom Chronicle Ticker & Instant Replay Strip -->
+        <div class="chronicle-strip panel">
+          <div class="chronicle-head">
+            <span class="chronicle-title">Island Chronicle</span>
+            <div class="replay-box">
+              <label class="replay-label" for="replaySlider">Instant Replay</label>
+              <input id="replaySlider" type="range" min="0" max="0" value="0" disabled />
+              <span id="replayRoundLabel" class="replay-round tabular">Live</span>
+              <button id="btnReplayLive" type="button" class="btn btn-ghost btn-xs btn-replay-live is-inactive" disabled aria-hidden="true">Live</button>
+            </div>
+          </div>
+          <div id="chronicleFeed" class="chronicle-feed">
+            <span class="chronicle-empty">Press Play or Step to watch empires rise, open silk roads, and fracture from within.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Micro-to-Macro Telemetry -->
+      <aside class="dock-right">
+        <!-- Glass Brain Inspector Card -->
+        <section class="panel sidebar-card brain-card">
+          <div class="card-head">
+            <h2>Glass Brain</h2>
+            <div id="brainHeaderActions" class="brain-head-actions hidden">
+              <button id="btnFreezeSpecimen" class="btn btn-accent btn-xs" title="Save this creature into the Specimen Freezer">
+                Freeze
+              </button>
+              <button id="btnClearInspect" class="btn btn-ghost btn-xs" title="Close inspector">×</button>
+            </div>
+          </div>
+
+          <div id="brainEmpty" class="brain-empty">
+            <p id="brainWorldSummary" class="brain-world-summary">
+              Hover any tile on the island to see what it is, or click a creature to look inside its mind.
+            </p>
+            <ul class="quick-guide-list" aria-label="Quick map guide">
+              <li>
+                <i class="legend-sw legend-sw--swatch sw-territory"></i>
+                <span><strong>Colored land</strong> is territory owned by a living creature or team.</span>
+              </li>
+              <li>
+                <i class="legend-sw legend-sw--creature sw-home"></i>
+                <span><strong>Ringed dots</strong> are creature homes — green ring means healthy, red means weak.</span>
+              </li>
+              <li>
+                <i class="legend-sw legend-sw--swatch sw-empty"></i>
+                <span><strong>Dark textured tiles</strong> are unclaimed land waiting to be settled.</span>
+              </li>
+            </ul>
+            <button id="btnInspectTopCreature" class="btn btn-primary btn-sm btn-full" type="button">
+              Inspect Largest Creature
+            </button>
+          </div>
+
+          <div id="brainContent" class="brain-content hidden">
+            <div class="brain-identity">
+              <div class="identity-main">
+                <span id="brainTeamPill" class="team-pill">Team</span>
+                <strong id="brainName" class="creature-name">—</strong>
+                <span id="brainStatus" class="status-tag">Alive</span>
+              </div>
+              <div id="brainLineage" class="lineage-meta tabular">Gen 0 • Age 0</div>
+            </div>
+
+            <div class="vital-grid">
+              <div class="vital-stat" title="Creature health (0–100)">
+                <span class="vital-label">Health</span>
+                <strong id="brainVitality" class="tabular">0</strong>
+                <div class="mini-bar"><div id="brainVitalityBar" class="mini-bar-fill fill-emerald"></div></div>
+              </div>
+              <div class="vital-stat" title="Stored food available for survival, gifts, and growth">
+                <span class="vital-label">Food</span>
+                <strong id="brainCargo" class="tabular">0</strong>
+              </div>
+              <div class="vital-stat" title="Total map tiles controlled by this creature">
+                <span class="vital-label">Tiles</span>
+                <strong id="brainLand" class="tabular">0</strong>
+              </div>
+              <div class="vital-stat" title="Average soil fertility across this creature's tiles">
+                <span class="vital-label">Avg Soil</span>
+                <strong id="brainFertility" class="tabular">1.0×</strong>
+              </div>
+            </div>
+
+            <!-- 5 Plain-English Personality Bars -->
+            <div class="sub-block">
+              <div class="sub-title">Personality Profile</div>
+              <div id="personalityBars" class="trait-bars"></div>
+            </div>
+
+            <!-- Latest Decision Reasons -->
+            <div class="sub-block">
+              <div class="sub-title-row">
+                <span class="sub-title">Latest Decision Why</span>
+                <div id="decisionTabs" class="decision-tabs"></div>
+              </div>
+              <div id="decisionSummary" class="decision-summary"></div>
+              <div id="decisionReasons" class="reasons-list"></div>
+            </div>
+
+            <!-- Ego Friends & Grudges -->
+            <div class="sub-block ego-grid">
+              <div>
+                <div class="sub-title">Open-Border Friends</div>
+                <div id="egoCleared" class="chip-cloud"></div>
+              </div>
+              <div>
+                <div class="sub-title">Grudges</div>
+                <div id="egoGrudges" class="chip-cloud"></div>
+              </div>
+            </div>
+
+            <!-- Expandable Live Gene Splicer -->
+            <details id="geneSplicerDetails" class="splicer-box">
+              <summary>Live Gene Splicer</summary>
+              <p class="micro-copy">Slide any instinct live to rewire this creature's mind immediately.</p>
+              <div id="geneSplicerList" class="splicer-list"></div>
+            </details>
+          </div>
+        </section>
+
+        <!-- Muller Family-Ribbon Empire History Chart -->
+        <section class="panel sidebar-card chart-card">
+          <div class="card-head">
+            <h2>Empire History</h2>
+            <span id="mullerHint" class="card-sub">Team share · hover to focus</span>
+          </div>
+          <div class="chart-wrap muller-wrap">
+            <canvas id="mullerCanvas" class="chart-canvas" aria-label="Empire share over time"></canvas>
+            <div id="mullerTooltip" class="chart-tooltip hidden"></div>
+          </div>
+        </section>
+
+        <!-- 2D Personality Scatter Chart -->
+        <section class="panel sidebar-card chart-card">
+          <div class="card-head">
+            <h2>Personality Map</h2>
+            <span class="card-sub">1 dot = 1 creature · click</span>
+          </div>
+          <div class="chart-wrap scatter-wrap">
+            <canvas id="scatterCanvas" class="chart-canvas" aria-label="Aggression versus Generosity scatter plot"></canvas>
+            <div id="scatterTooltip" class="chart-tooltip hidden"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- 16-World Multiverse Wall Workspace -->
+    <main id="multiverseWorkspace" class="workspace multiverse-workspace hidden">
+      <div class="mv-toolbar panel">
+        <div class="mv-title-group">
+          <h2>16-World Phase Wall</h2>
+          <p class="micro-copy">Compare 16 parallel islands across two World Laws, then click any mini-world to open it full-screen.</p>
+        </div>
+
+        <div class="mv-controls">
+          <label class="field-inline" for="mvXAxis">
+            <span>Across (X)</span>
+            <select id="mvXAxis" class="select-input">
+              <option value="attack_cost" selected>Raid Energy Cost</option>
+              <option value="mutation_sigma">Birth Noise</option>
+              <option value="color_adopt_prob">Team Color Pull</option>
+              <option value="loot_efficiency">Raid Loot Share</option>
+              <option value="retaliation_rate">Fight-Back Risk</option>
+              <option value="seasonal_amplitude">Seasons</option>
+            </select>
+          </label>
+
+          <label class="field-inline" for="mvYAxis">
+            <span>Down (Y)</span>
+            <select id="mvYAxis" class="select-input">
+              <option value="parameter_influence" selected>Gift Persuasion</option>
+              <option value="trade_synergy">Trade Bonus</option>
+              <option value="loot_efficiency">Raid Loot Share</option>
+              <option value="attack_cost">Raid Energy Cost</option>
+              <option value="mutation_sigma">Birth Noise</option>
+              <option value="decision_threshold">Action Hesitation</option>
+            </select>
+          </label>
+
+          <label class="field-inline" for="mvSeed">
+            <span>Seed</span>
+            <input id="mvSeed" class="text-input text-input-sm tabular" type="number" value="42" min="0" max="999999" />
+          </label>
+
+          <button id="btnMvStart" class="btn btn-primary">Reset 16 Worlds</button>
+          <button id="btnMvStep" class="btn btn-ghost">Step +5</button>
+          <button id="btnMvRun" class="btn btn-accent">Run Wall</button>
+        </div>
+      </div>
+
+      <div class="mv-board">
+        <div id="mvColHeaders" class="mv-col-headers"></div>
+        <div class="mv-body-row">
+          <div id="mvRowHeaders" class="mv-row-headers"></div>
+          <div id="mvGrid" class="mv-grid"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Toast Notification Area -->
+    <div id="toastArea" class="toast-area" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

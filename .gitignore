@@ -15,3 +15,13 @@ execution_histories/
 logs/
 research/arxiv/pdfs/
 research/arxiv/state.json
+
+# Lemmata disposable state & protected scientific binaries
+.lemmata/
+*.h5
+*.hdf5
+*.npz
+*.zarr/
+*.ckpt
+*.jld2
+

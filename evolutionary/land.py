@@ -1,4 +1,4 @@
-"""Evolutionary Leviathan Land with programmatic passage-clearance decisions."""
+"""Evolutionary Leviathan grid land with inner-product passage clearance."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class Land(SharedLand):
-    """2D toroidal grid where passage through another agent's territory uses the `clear` gene."""
+    """Toroidal grid whose passage clearance is evaluated via `Member.decision('clear')`."""
 
     def _allows_passage(
         self,
@@ -21,12 +21,7 @@ class Land(SharedLand):
         island: "Island",
         backend: Optional[str] = None,
     ) -> bool:
-        allowed = member_to_pass.decision(
-            "clear",
-            traveler,
-            island,
-            backend=backend,
-        )
+        allowed = member_to_pass.decision("clear", traveler, island, backend=backend)
         if allowed and hasattr(island, "round_action_dict") and "clear" in island.round_action_dict:
             island._record_actions("clear", member_to_pass, traveler, 1.0)
         return allowed

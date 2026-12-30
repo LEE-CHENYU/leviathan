@@ -1,0 +1,14 @@
+# Canonical simulation and observable convention lock (`lemmata/conventions.yaml`).
+# Verified automatically by `ASSERT_CONVENTION(key == value)` hooks and `lemmata-verify`.
+# Changing any field here changes `canonical_sha256()` and flags downstream knowledge graph claims stale.
+
+schema_version: 1
+time_unit: round
+custom:
+  grid_topology: "2d_toroidal"
+  decision_rule: "dot(gene_vector, inputs) > threshold"
+  gene_input_dim: 23
+  default_evolution_mode: "pure_selection"
+  color_entropy_normalization: "shannon_div_log_N"
+  gini_wealth_definition: "gini(cargo + land_num)"
+  convergence_policy: "Verify ensemble statistics across multiple random seeds and at least two grid or population scales."

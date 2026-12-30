@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
-from typing import Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from evolutionary.analyzer import Analyzer
-from evolutionary.engine import Engine, SimulationConfig
+from evolutionary.config import (
+    PRESET_NAMES,
+    SimulationConfig,
+    VALID_LEARNING_MODES,
+    VALID_MUTATION_MODES,
+    VALID_TERRAIN_PRESETS,
+)
+from evolutionary.engine import Engine
 
 
 def _parse_land_shape(spec: str) -> Tuple[int, int]:
@@ -21,26 +29,59 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the non-LLM programmatic Evolutionary Leviathan simulation.",
     )
-    parser.add_argument("--members", type=int, default=30, help="Initial population (default: 30)")
-    parser.add_argument("--land", type=_parse_land_shape, default=(15, 15), help="Grid size WxH (default: 15x15)")
+    parser.add_argument(
+        "--preset",
+        type=str,
+        choices=PRESET_NAMES,
+        default=None,
+        help="Start from a curated World Law preset (other flags override preset values)",
+    )
+    parser.add_argument("--members", type=int, default=None, help="Initial population (default: 30 or preset)")
+    parser.add_argument("--land", type=_parse_land_shape, default=None, help="Grid size WxH (default: 15x15 or preset)")
     parser.add_argument("--rounds", type=int, default=50, help="Number of rounds to simulate (default: 50)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
     parser.add_argument(
-        "--learning",
-        action="store_true",
-        help="Enable opt-in within-lifetime adaptive learning and strategy profiles (off by default)",
+        "--terrain",
+        type=str,
+        choices=VALID_TERRAIN_PRESETS,
+        default=None,
+        help="Spatial terrain preset (flat, oases, mountain_split, archipelago, gradient)",
     )
     parser.add_argument(
-        "--parameter-influence",
-        type=float,
-        default=None,
-        help="Cultural parameter absorption rate on offers (default: Member._PARAMETER_INFLUENCE)",
+        "--learning",
+        action="store_true",
+        help="Enable opt-in within-lifetime adaptive learning (Baldwin mode unless --learning-mode is set)",
     )
-    parser.add_argument("--threshold", type=float, default=1.0, help="Inner-product decision threshold (default: 1.0)")
-    parser.add_argument("--prob-fight", type=float, default=1.0, help="Fight interaction probability (default: 1.0)")
-    parser.add_argument("--prob-trade", type=float, default=1.0, help="Trade interaction probability (default: 1.0)")
-    parser.add_argument("--prob-land", type=float, default=1.0, help="Land gift probability (default: 1.0)")
-    parser.add_argument("--prob-reproduce", type=float, default=1.0, help="Reproduction probability (default: 1.0)")
+    parser.add_argument(
+        "--learning-mode",
+        type=str,
+        choices=VALID_LEARNING_MODES,
+        default=None,
+        help="Within-lifetime learning mode: none, baldwin, or lamarckian",
+    )
+    parser.add_argument(
+        "--mutation-mode",
+        type=str,
+        choices=VALID_MUTATION_MODES,
+        default=None,
+        help="Mutation operator: sparse_gaussian or legacy_uniform",
+    )
+    parser.add_argument("--mutation-rate", type=float, default=None, help="Per-gene mutation probability in sparse_gaussian mode")
+    parser.add_argument("--mutation-sigma", type=float, default=None, help="Gaussian mutation std in sparse_gaussian mode")
+    parser.add_argument("--parameter-influence", type=float, default=None, help="Cultural parameter absorption rate on offers")
+    parser.add_argument("--threshold", type=float, default=None, help="Inner-product decision threshold")
+    parser.add_argument("--color-visible", action=argparse.BooleanOptionalAction, default=None, help="Whether agents can observe team color")
+    parser.add_argument("--color-adopt-prob", type=float, default=None, help="Probability gift receiver adopts giver's team color")
+    parser.add_argument("--free-genome-bounds", action=argparse.BooleanOptionalAction, default=None, help="Relax all 23 gene inputs to [-1, 1]")
+    parser.add_argument("--loot-efficiency", type=float, default=None, help="Fraction of raided cargo gained by attacker")
+    parser.add_argument("--attack-cost", type=float, default=None, help="Attacker vitality cost per raid")
+    parser.add_argument("--retaliation-rate", type=float, default=None, help="Surviving defender retaliation damage fraction")
+    parser.add_argument("--trade-synergy", type=float, default=None, help="Multiplier on cargo received via gift/trade")
+    parser.add_argument("--seasonal-amplitude", type=float, default=None, help="Seasonal harvest modulation amplitude (0..0.45)")
+    parser.add_argument("--prob-fight", type=float, default=None, help="Fight interaction probability")
+    parser.add_argument("--prob-trade", type=float, default=None, help="Trade interaction probability")
+    parser.add_argument("--prob-land", type=float, default=None, help="Land gift probability")
+    parser.add_argument("--prob-reproduce", type=float, default=None, help="Reproduction probability")
     parser.add_argument("--save-dir", type=str, default=None, help="Optional directory for logs and pickled snapshots")
     parser.add_argument("--save-period", type=int, default=0, help="Save island pickle every N rounds (default: 0 = off)")
     parser.add_argument("--report-every", type=int, default=10, help="Print progress every N rounds (default: 10)")
@@ -48,23 +89,60 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_config_from_args(args: argparse.Namespace) -> SimulationConfig:
+    """Resolve CLI arguments and optional preset into a SimulationConfig."""
+    base = (
+        SimulationConfig.preset(args.preset)
+        if args.preset is not None
+        else SimulationConfig()
+    )
+    overrides: Dict[str, Any] = {
+        "rounds": int(args.rounds),
+        "random_seed": int(args.seed),
+        "record_path": args.save_dir,
+        "save_period": int(args.save_period),
+    }
+
+    optional_map = (
+        ("members", "init_member_num"),
+        ("land", "land_shape"),
+        ("terrain", "terrain_preset"),
+        ("mutation_mode", "mutation_mode"),
+        ("mutation_rate", "mutation_rate"),
+        ("mutation_sigma", "mutation_sigma"),
+        ("parameter_influence", "parameter_influence"),
+        ("threshold", "decision_threshold"),
+        ("color_visible", "color_visible"),
+        ("color_adopt_prob", "color_adopt_prob"),
+        ("free_genome_bounds", "free_genome_bounds"),
+        ("loot_efficiency", "loot_efficiency"),
+        ("attack_cost", "attack_cost"),
+        ("retaliation_rate", "retaliation_rate"),
+        ("trade_synergy", "trade_synergy"),
+        ("seasonal_amplitude", "seasonal_amplitude"),
+        ("prob_fight", "prob_fight"),
+        ("prob_trade", "prob_trade"),
+        ("prob_land", "prob_land"),
+        ("prob_reproduce", "prob_reproduce"),
+    )
+    for arg_name, cfg_field in optional_map:
+        val = getattr(args, arg_name, None)
+        if val is not None:
+            overrides[cfg_field] = val
+
+    if args.learning_mode is not None:
+        overrides["learning_mode"] = args.learning_mode
+        overrides["enable_learning"] = args.learning_mode != "none"
+    elif args.learning:
+        overrides["enable_learning"] = True
+        overrides["learning_mode"] = "baldwin"
+
+    return replace(base, **overrides)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    config = SimulationConfig(
-        init_member_num=args.members,
-        land_shape=args.land,
-        rounds=args.rounds,
-        random_seed=args.seed,
-        enable_learning=args.learning,
-        parameter_influence=args.parameter_influence,
-        decision_threshold=args.threshold,
-        prob_fight=args.prob_fight,
-        prob_trade=args.prob_trade,
-        prob_land=args.prob_land,
-        prob_reproduce=args.prob_reproduce,
-        record_path=args.save_dir,
-        save_period=args.save_period,
-    )
+    config = build_config_from_args(args)
     engine = Engine(config=config)
 
     def _on_round(summary, _island):
@@ -77,6 +155,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"(+{summary['births']}/-{summary['deaths']}) | "
                 f"gen={summary['mean_generation']:.2f} | "
                 f"groups={summary['color_groups']:2d} (dom={summary['dominant_color_share']:.0%}) | "
+                f"clr={summary.get('clear_density', 0.0):.2f} | "
                 f"atk={summary['attack_total']:6.1f} offer={summary['benefit_total']:6.1f} | "
                 f"gini={summary['gini_wealth']:.3f}"
             )

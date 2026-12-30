@@ -1,0 +1,21 @@
+id: playable-sandbox
+title: 'Playable Toy World: Brushes, Views, Drama'
+spine:
+- A-01
+- A-02
+- V-01
+appendix:
+- A-03
+- D-01
+- D-02
+- Q-02
+- Q-09
+- Q-10
+- Q-11
+deferred_clusters:
+- cluster: Societies And Geography
+  reason: Big picture card D-02 stays visible via V-01; deeper questions Q-03..Q-06
+    live in the science lens.
+- cluster: Keeping Evolution Alive
+  reason: Automated long-run freshness benchmarks run offline after the interactive
+    sandbox feels great.

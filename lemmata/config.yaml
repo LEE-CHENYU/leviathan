@@ -1,0 +1,49 @@
+schema_version: 2
+project_name: leviathan
+domain: evolutionary-game-theory
+adapters:
+  shell: acpira
+  sim_store: sillon
+  hpc_runner: srunx
+  hdf5_viewer: h5grove
+  knowledge_graph: lemmata-kg
+  cleanup_oracle: lemmata-gc
+  literature: zotero-arxiv
+paths:
+  conventions_file: lemmata/conventions.yaml
+  knowledge_dir: lemmata
+  claims_dir: lemmata/claims
+  lenses_dir: lemmata/lenses
+  receipts_dir: lemmata/receipts
+  local_receipts_dir: .lemmata/receipts
+  views_dir: lemmata/views
+  runs_jsonl: lemmata/runs.jsonl
+  figures_jsonl: lemmata/figures.jsonl
+  events_log: .lemmata/events.jsonl
+  backtracks_file: lemmata/BACKTRACKS.md
+  runs_dir: runs
+  research_state_dir: .lemmata
+  trash_dir: .lemmata/trash
+  paper_dir: paper
+  notebooks_dir: notebooks
+  contracts_dir: lemmata/contracts
+hosts:
+  local:
+    name: local
+    ssh_alias: null
+    role: laptop
+    scheduler: none
+    work_root: .
+    scratch_root: null
+    default_account: null
+    default_partition: null
+    notes: Local workstation or laptop authoring environment.
+protected_binary_globs:
+- '*.h5'
+- '*.hdf5'
+- '*.npz'
+- '*.zarr'
+- '*.ckpt'
+- '*.jld2'
+trash_retention_days: 14
+max_auto_pull_mb: 20.0

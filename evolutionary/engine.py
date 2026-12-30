@@ -2,38 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from evolutionary.config import SimulationConfig
 from evolutionary.island import Island
 
 
-@dataclass
-class SimulationConfig:
-    """Configuration for a programmatic evolutionary Leviathan run."""
-
-    init_member_num: int = 30
-    land_shape: Tuple[int, int] = (15, 15)
-    rounds: int = 100
-    random_seed: Optional[int] = 42
-    enable_learning: bool = False
-    parameter_influence: Optional[float] = None
-    decision_threshold: float = 1.0
-    prob_fight: float = 1.0
-    prob_trade: float = 1.0
-    prob_land: float = 1.0
-    prob_reproduce: float = 1.0
-    colonize: bool = True
-    record_path: Optional[str] = None
-    save_period: int = 0
-    stop_on_extinction: bool = True
-
-
 class Engine:
-    """Runs multi-round evolutionary Leviathan simulations and records macro trajectories."""
+    """Runs multi-round Evolutionary Leviathan simulations and records macro trajectories."""
 
     def __init__(
         self,
@@ -46,6 +25,7 @@ class Engine:
         enable_learning: bool = False,
         parameter_influence: Optional[float] = None,
         decision_threshold: float = 1.0,
+        chronicle: Optional[Any] = None,
     ) -> None:
         if config is None:
             config = SimulationConfig(
@@ -57,20 +37,13 @@ class Engine:
                 parameter_influence=parameter_influence,
                 decision_threshold=decision_threshold,
             )
-        self.config = config
         self.record_path = config.record_path
         if self.record_path:
             os.makedirs(self.record_path, exist_ok=True)
 
-        self.island = Island(
-            init_member_number=config.init_member_num,
-            land_shape=config.land_shape,
-            save_path=self.record_path,
-            random_seed=config.random_seed,
-            enable_learning=config.enable_learning,
-            parameter_influence=config.parameter_influence,
-            decision_threshold=config.decision_threshold,
-        )
+        self.island = Island(config=config)
+        self.config = self.island.config
+        self.chronicle = chronicle
         self.history: List[Dict[str, Any]] = []
 
     def step(self, save_file: bool = False, log_status: bool = False) -> Dict[str, Any]:
@@ -86,7 +59,38 @@ class Engine:
             log_status=log_status,
         )
         self.history.append(summary)
+        if self.chronicle is not None:
+            if hasattr(self.chronicle, "observe"):
+                self.chronicle.observe(self.island)
+            elif hasattr(self.chronicle, "on_round"):
+                self.chronicle.on_round(self.island)
+            elif hasattr(self.chronicle, "record_round"):
+                self.chronicle.record_round(self.island)
         return summary
+
+    def step_snapshot(
+        self,
+        include_details: bool = False,
+        *,
+        save_file: bool = False,
+        log_status: bool = False,
+        paused: bool = False,
+        fps: float = 10.0,
+    ) -> Dict[str, Any]:
+        """Advance one round and return a frame snapshot metadata dict via `evolutionary.snapshot`."""
+        summary = self.step(save_file=save_file, log_status=log_status)
+        from evolutionary.snapshot import build_frame_metadata
+
+        meta = build_frame_metadata(
+            self.island,
+            chronicle=self.chronicle,
+            paused=paused,
+            fps=fps,
+        )
+        if include_details:
+            meta["summary"] = summary
+            meta["owner_id"] = self.island.land.owner_id().tolist()
+        return meta
 
     def run(
         self,
@@ -131,3 +135,6 @@ class Engine:
             file_name = os.path.join(self.record_path, f"round_{self.island.current_round}.island")
         self.island.save_to_pickle(file_name)
         return file_name
+
+
+__all__ = ["Engine", "SimulationConfig"]
