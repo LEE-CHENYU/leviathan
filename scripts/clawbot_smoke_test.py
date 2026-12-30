@@ -51,16 +51,16 @@ _or_key = os.environ.get("OPENROUTER_API_KEY")
 if _or_key:
     # Peek at models.yaml to check if default provider is openrouter
     import yaml as _yaml
-    _models_yaml = ROOT / "config" / "models.yaml"
+    _models_yaml = ROOT / "llm" / "config" / "models.yaml"
     if _models_yaml.exists():
         _cfg = _yaml.safe_load(_models_yaml.read_text()) or {}
         if _cfg.get("default", {}).get("provider") == "openrouter":
             os.environ["OPENAI_API_KEY"] = _or_key
             os.environ["OPENAI_BASE_URL"] = "https://openrouter.ai/api/v1"
 
-from MetaIsland.model_router import model_router
-from MetaIsland.llm_client import get_llm_client, OfflineClient
-from MetaIsland.llm_utils import build_chat_kwargs
+from llm.MetaIsland.model_router import model_router
+from llm.MetaIsland.llm_client import get_llm_client, OfflineClient
+from llm.MetaIsland.llm_utils import build_chat_kwargs
 
 # ── Configuration ────────────────────────────────────────────
 BASE_URL = "http://localhost:18766"

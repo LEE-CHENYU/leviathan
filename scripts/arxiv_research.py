@@ -28,7 +28,7 @@ except Exception as exc:
     raise SystemExit("Missing dependency: openai (pip install openai)") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CONFIG = ROOT / "config" / "arxiv_loop.yaml"
+DEFAULT_CONFIG = ROOT / "llm" / "config" / "arxiv_loop.yaml"
 STATE_FILE = ROOT / "research" / "arxiv" / "state.json"
 LATEST_MD = ROOT / "research" / "arxiv" / "latest.md"
 DEFAULT_STOPFILE = ROOT / "arxiv_24h.stop"

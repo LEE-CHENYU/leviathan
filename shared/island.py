@@ -1,0 +1,624 @@
+"""Shared island base classes (population, relationships, grid, persistence)."""
+
+from __future__ import annotations
+
+import logging
+import os
+import pickle
+import sys
+from time import time
+from typing import Any, Dict, List, Optional, Tuple, Type, Union
+
+import numpy as np
+import pandas as pd
+
+from shared.land import Land
+from shared.member import IslandMemberBase, MemberBase, colored
+from shared.save import path_decorator
+from shared.settings import name_list
+
+
+class IslandBase:
+    """Base population & relationship-matrix container shared by all Leviathan simulations."""
+
+    all_members: List[MemberBase]
+    current_members: List[MemberBase]
+
+    def __init__(
+        self,
+        init_member_number: int,
+        random_seed: Optional[int] = None,
+    ) -> None:
+        self._create_from_file = False
+        self._file_name = ""
+
+        if random_seed is not None:
+            self._random_seed = int(random_seed)
+        else:
+            self._random_seed = int(time())
+        self._rng = np.random.default_rng(self._random_seed)
+
+        self._NAME_LIST = self._rng.permutation(name_list)
+        self.init_member_num = int(init_member_number)
+        self.current_member_num = self.init_member_num
+
+        self.init_members: List[MemberBase] = []
+        self.all_members: List[MemberBase] = []
+        self.current_members: List[MemberBase] = []
+        self.relationship_dict: Dict[str, np.ndarray] = {}
+
+    # ── Member lookups & reference resolution ────────────────────────────────
+
+    def member_by_name(self, name: str) -> MemberBase:
+        for member in self.current_members:
+            if member.name == name:
+                return member
+        for member in self.all_members:
+            if member.name == name:
+                return member
+        raise KeyError(f"Member {name} not found!")
+
+    def _backup_member_list(self, member_list: List[Any]) -> List[Any]:
+        return [member for member in member_list]
+
+    def resolve_member_index(
+        self,
+        member_ref: Union[int, MemberBase],
+        prefer_index: bool = True,
+    ) -> Optional[int]:
+        """Resolve a member reference (object, index, or stable id) to current_members index."""
+        if member_ref is None:
+            return None
+
+        if isinstance(member_ref, MemberBase):
+            idx = getattr(member_ref, "surviver_id", None)
+            if isinstance(idx, int) and 0 <= idx < len(self.current_members):
+                return idx
+            member_ref = getattr(member_ref, "id", None)
+            if member_ref is None:
+                return None
+
+        try:
+            ref_int = int(member_ref)
+        except (TypeError, ValueError):
+            return None
+
+        if prefer_index and 0 <= ref_int < len(self.current_members):
+            return ref_int
+
+        for idx, member in enumerate(self.current_members):
+            if getattr(member, "id", None) == ref_int:
+                return idx
+
+        if 0 <= ref_int < len(self.current_members):
+            return ref_int
+        return None
+
+    def resolve_member_index_by_id(self, member_id: Union[int, MemberBase]) -> Optional[int]:
+        return self.resolve_member_index(member_id, prefer_index=False)
+
+    def resolve_member_id(self, member_ref: Union[int, MemberBase]) -> Optional[int]:
+        if isinstance(member_ref, MemberBase):
+            return getattr(member_ref, "id", None)
+        idx = self.resolve_member_index(member_ref, prefer_index=True)
+        if idx is None or not (0 <= idx < len(self.current_members)):
+            return None
+        return getattr(self.current_members[idx], "id", None)
+
+    def get_member_by_id(self, member_id: Union[int, MemberBase]) -> Optional[MemberBase]:
+        idx = self.resolve_member_index_by_id(member_id)
+        if idx is None:
+            return None
+        return self.current_members[idx]
+
+    @property
+    def is_dead(self) -> bool:
+        return self.current_member_num == 0
+
+    @property
+    def shuffled_members(self) -> List[Any]:
+        shuffled = self._backup_member_list(self.current_members)
+        self._rng.shuffle(shuffled)
+        return shuffled
+
+    # ── Population list & relationship matrix mutations ──────────────────────
+
+    def _member_list_append(
+        self,
+        append: Optional[List[Any]] = None,
+        appended_rela_rows: Any = None,
+        appended_rela_columns: Any = None,
+    ) -> None:
+        append = append or []
+        appended_num = len(append)
+        prev_member_num = self.current_member_num
+
+        if self.relationship_dict:
+            if not isinstance(appended_rela_columns, (np.ndarray, dict)):
+                raise ValueError("关系矩阵增添的列应该是ndarray或dict类型")
+            if not isinstance(appended_rela_rows, (np.ndarray, dict)):
+                raise ValueError("关系矩阵增添的行应该是ndarray或dict类型")
+            if isinstance(appended_rela_columns, dict):
+                for key, item in appended_rela_columns.items():
+                    assert item.shape == (prev_member_num, appended_num), f"对于{key}，输入关系列形状不匹配"
+            else:
+                assert appended_rela_columns.shape == (prev_member_num, appended_num), "输入关系列形状不匹配"
+            if isinstance(appended_rela_rows, dict):
+                for key, item in appended_rela_rows.items():
+                    assert item.shape == (appended_num, prev_member_num), f"对于{key}，输入关系行形状不匹配"
+            else:
+                assert appended_rela_rows.shape == (appended_num, prev_member_num), "输入关系行形状不匹配"
+
+        for member in append:
+            member.surviver_id = self.current_member_num
+            self.current_members.append(member)
+            self.all_members.append(member)
+            self.current_member_num += 1
+
+        if hasattr(self, "record_born"):
+            self.record_born = self.record_born + append
+
+        for key in self.relationship_dict.keys():
+            tmp_old = self.relationship_dict[key].copy()
+            tmp_new = np.zeros((self.current_member_num, self.current_member_num))
+            tmp_new[:prev_member_num, :prev_member_num] = tmp_old
+            cols = appended_rela_columns[key] if isinstance(appended_rela_columns, dict) else appended_rela_columns
+            rows = appended_rela_rows[key] if isinstance(appended_rela_rows, dict) else appended_rela_rows
+            tmp_new[:prev_member_num, prev_member_num:] = cols
+            tmp_new[prev_member_num:, :prev_member_num] = rows
+            np.fill_diagonal(tmp_new, np.nan)
+            self.relationship_dict[key] = tmp_new
+
+    def _member_list_drop(self, drop: Optional[List[Any]] = None) -> None:
+        drop = drop or []
+        drop_id = np.array([member.id for member in drop])
+        drop_sur_id = np.array([member.surviver_id for member in drop])
+
+        if (drop_sur_id == None).any():  # noqa: E711
+            raise AttributeError("被删除对象应该有surviver_id")
+
+        for member in drop:
+            if hasattr(member, "owned_land"):
+                assert member.owned_land == [], "被删除对象应该没有土地"
+
+        argsort_sur_id = np.argsort(drop_sur_id)[::-1]
+        drop_id = drop_id[argsort_sur_id]
+        drop_sur_id = drop_sur_id[argsort_sur_id]
+
+        for idx in range(len(drop_id)):
+            id_to_drop = drop_id[idx]
+            sur_id_to_drop = drop_sur_id[idx]
+            assert self.current_members[sur_id_to_drop].id == id_to_drop, "删除对象不匹配"
+            self.current_members[sur_id_to_drop].surviver_id = None
+            del self.current_members[sur_id_to_drop]
+            self.current_member_num -= 1
+
+        for key in self.relationship_dict.keys():
+            tmp = np.delete(self.relationship_dict[key], drop_sur_id, axis=0)
+            tmp = np.delete(tmp, drop_sur_id, axis=1)
+            self.relationship_dict[key] = tmp
+
+        for sur_id in range(self.current_member_num):
+            self.current_members[sur_id].surviver_id = sur_id
+
+    def member_list_modify(
+        self,
+        append: Optional[List[Any]] = None,
+        drop: Optional[List[Any]] = None,
+        appended_rela_rows: Any = None,
+        appended_rela_columns: Any = None,
+    ) -> None:
+        if append:
+            self._member_list_append(
+                append=append,
+                appended_rela_rows=appended_rela_rows,
+                appended_rela_columns=appended_rela_columns,
+            )
+        if drop:
+            self._member_list_drop(drop=drop)
+
+    # ── Relationship matrix math ─────────────────────────────────────────────
+
+    def _overlap_of_relations(
+        self,
+        principal: MemberBase,
+        object: MemberBase,
+        normalize: bool = True,
+    ) -> List[float]:
+        """Compute structural overlap between two members' relationship vectors."""
+
+        def _normalize(arr: np.ndarray):
+            arr[principal.surviver_id] = 0
+            arr[object.surviver_id] = 0
+            norm = np.linalg.norm(arr)
+            if norm == 0:
+                return 0
+            return arr / norm if normalize else arr
+
+        overlaps = []
+        for relationship in list(self.relationship_dict.values()):
+            pri_row = _normalize(relationship[principal.surviver_id, :].copy())
+            pri_col = _normalize(relationship[:, principal.surviver_id].copy())
+            obj_row = _normalize(relationship[object.surviver_id, :].copy())
+            obj_col = _normalize(relationship[:, object.surviver_id].copy())
+
+            overlaps.append(
+                np.sum(np.sqrt(np.maximum(pri_row * obj_row, 0)))
+                + np.sum(np.sqrt(np.maximum(pri_row * obj_col, 0)))
+                + np.sum(np.sqrt(np.maximum(pri_col * obj_row, 0)))
+                + np.sum(np.sqrt(np.maximum(pri_col * obj_col, 0))) / 4
+            )
+        return overlaps
+
+    def _relations_w_normalize(
+        self,
+        principal: MemberBase,
+        object: MemberBase,
+        normalize: bool = True,
+    ) -> np.ndarray:
+        """Compute (optionally tanh-normalized) pairwise relationship matrix entries."""
+        elements = []
+        for relationship in list(self.relationship_dict.values()):
+            elements.append(relationship[principal.surviver_id, object.surviver_id])
+            elements.append(relationship[object.surviver_id, principal.surviver_id])
+
+        arr = np.array(elements, dtype=float)
+        if normalize:
+            scales = type(principal)._RELATION_SCALES
+            result = arr * np.repeat(scales, 2)
+            return np.tanh(result)
+        return arr
+
+    def relationship_modify(
+        self,
+        relationship_name: str,
+        member_1: MemberBase,
+        member_2: MemberBase,
+        add_value: float,
+    ) -> None:
+        """Add `add_value` to relationship[member_1.surviver_id, member_2.surviver_id]."""
+        assert member_1 is not member_2, "不能修改关系矩阵中的对角元素"
+        if relationship_name not in self.relationship_dict:
+            self.relationship_dict[relationship_name] = np.full(
+                (self.current_member_num, self.current_member_num), np.nan
+            )
+        relationship = self.relationship_dict[relationship_name]
+        relationship[member_1.surviver_id, member_2.surviver_id] += add_value
+
+
+class GridIslandBase(IslandBase):
+    """Shared spatial 2D grid island base for both Evolutionary and LLM Leviathans."""
+
+    _MIN_MAX_INIT_RELATION: Dict[str, List[float]] = {
+        "victim": [-500, 1000],
+        "benefit": [-500, 1000],
+        "benefit_land": [-30, 30],
+    }
+    _NEIGHBOR_SEARCH_RANGE: int = 1000
+    _RECORD_PERIOD: int = 1
+
+    _MEMBER_CLS: Type[IslandMemberBase] = IslandMemberBase
+    _LAND_CLS: Type[Land] = Land
+    _ACTION_RECORD_KEYS: Tuple[str, ...] = ("attack", "benefit", "benefit_land")
+
+    def __init__(
+        self,
+        init_member_number: int,
+        land_shape: Tuple[int, int],
+        save_path: Optional[str] = None,
+        random_seed: Optional[int] = None,
+    ) -> None:
+        super().__init__(init_member_number, random_seed=random_seed)
+        cls = type(self)
+
+        # Logging & optional save path (supports headless in-memory runs when save_path is None)
+        self._save_path: Optional[str] = None
+        self._logger = logging.getLogger(f"{cls.__module__}.{cls.__name__}")
+        self._logger.setLevel(logging.INFO)
+        if save_path:
+            os.makedirs(save_path, exist_ok=True)
+            self._save_path = path_decorator(save_path)
+            log_file = os.path.abspath(os.path.join(save_path, "log.txt"))
+            already_attached = any(
+                isinstance(h, logging.FileHandler) and os.path.abspath(getattr(h, "baseFilename", "")) == log_file
+                for h in self._logger.handlers
+            )
+            if not already_attached:
+                handler = logging.FileHandler(log_file)
+                handler.setLevel(logging.INFO)
+                formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s \n%(message)s")
+                handler.setFormatter(formatter)
+                self._logger.addHandler(handler)
+        elif not self._logger.handlers:
+            self._logger.addHandler(logging.NullHandler())
+
+        # Initial members (exact RNG sequence preserved)
+        member_cls = cls._MEMBER_CLS
+        self.init_members = [
+            member_cls(self._NAME_LIST[i], id=i, surviver_id=i, rng=self._rng)
+            for i in range(self.init_member_num)
+        ]
+        self.all_members = self._backup_member_list(self.init_members)
+        self.current_members = self._backup_member_list(self.init_members)
+
+        # Territory grid & initial tile assignment
+        rows, cols = int(land_shape[0]), int(land_shape[1])
+        assert rows * cols > init_member_number, "土地面积应该大于初始人口"
+        self.land = cls._LAND_CLS((rows, cols))
+        loc_idx_list = self._rng.choice(
+            a=range(rows * cols),
+            size=self.init_member_num,
+            replace=False,
+        )
+        loc_list = [(int(loc_idx // cols), int(loc_idx % cols)) for loc_idx in loc_idx_list]
+        for idx in range(self.init_member_num):
+            self._acquire_land(self.all_members[idx], loc_list[idx])
+
+        self._after_initial_land_allocation(loc_list)
+
+        # Relationship matrices
+        self.relationship_dict = {
+            "victim": None,
+            "benefit": None,
+            "benefit_land": None,
+        }
+        for key in self.relationship_dict:
+            min_val, max_val = cls._MIN_MAX_INIT_RELATION[key]
+            rela = self._rng.uniform(min_val, max_val, size=(self.init_member_num, self.init_member_num))
+            np.fill_diagonal(rela, np.nan)
+            self.relationship_dict[key] = rela
+
+        assert len(self.relationship_dict) == len(member_cls._RELATION_SCALES), (
+            "关系矩阵数量和关系矩阵缩放量数量不一致"
+        )
+
+        # Round & recording state
+        self.current_round: int = 0
+        self.record_action_dict: Dict[str, Dict[Tuple[int, int], float]] = {
+            k: {} for k in cls._ACTION_RECORD_KEYS
+        }
+        self.record_born: List[Any] = []
+        self.record_death: List[Any] = []
+        self.record_total_production: List[float] = [0]
+        self.record_total_consumption: List[float] = [0]
+        self.record_total_dict: Dict[str, List[float]] = {
+            k: [0] for k in cls._ACTION_RECORD_KEYS
+        }
+
+    def _after_initial_land_allocation(self, loc_list: List[Tuple[int, int]]) -> None:
+        """Hook invoked after initial member tiles are placed (e.g. terrain/landmark generation)."""
+
+    # ── Land & neighbor operations ───────────────────────────────────────────
+
+    def _acquire_land(self, member: IslandMemberBase, location: Tuple[int, int]) -> None:
+        assert self.land[location] is None, "获取的土地应该没有主人"
+        loc_0, loc_1 = location
+        self.land.owner[loc_0][loc_1] = member
+        member.acquire_land(location)
+
+    def _discard_land(self, member: IslandMemberBase, location: Tuple[int, int]) -> None:
+        assert location in member.owned_land, "只能丢弃拥有的土地"
+        assert self.land[location] == member, "只能丢弃自己的土地"
+        loc_0, loc_1 = location
+        self.land.owner[loc_0][loc_1] = None
+        member.discard_land(location)
+
+    def get_neighbors(self) -> None:
+        for member in self.current_members:
+            self._get_neighbors(member, backend="inner product")
+
+    def _get_neighbors(
+        self,
+        member: IslandMemberBase,
+        backend: Optional[str] = None,
+    ) -> None:
+        (
+            member.current_clear_list,
+            member.current_self_blocked_list,
+            member.current_neighbor_blocked_list,
+            member.current_empty_loc_list,
+        ) = self.land.neighbors(
+            member,
+            self,
+            type(self)._NEIGHBOR_SEARCH_RANGE,
+            backend,
+        )
+
+    def _maintain_neighbor_list(self, member: IslandMemberBase) -> None:
+        """Prune dead neighbors and occupied tiles from cached neighbor lists."""
+        member.current_clear_list = [
+            neighbor
+            for neighbor in member.current_clear_list
+            if not self.all_members[neighbor].autopsy()
+        ]
+        member.current_self_blocked_list = [
+            neighbor
+            for neighbor in member.current_self_blocked_list
+            if not self.all_members[neighbor].autopsy()
+        ]
+        member.current_neighbor_blocked_list = [
+            neighbor
+            for neighbor in member.current_neighbor_blocked_list
+            if not self.all_members[neighbor[0]].autopsy()
+            and not self.all_members[neighbor[1]].autopsy()
+        ]
+        member.current_empty_loc_list = [
+            loc for loc in member.current_empty_loc_list if self.land[loc] is None
+        ]
+
+    def _convert_id_list_to_member_list(
+        self,
+        id_list: List[Union[int, Tuple[int, int]]],
+    ) -> List[Any]:
+        member_list: List[Any] = []
+        for item in id_list:
+            if isinstance(item, tuple):
+                land_owner = self.all_members[item[0]]
+                obj = self.all_members[item[1]]
+                member_list.append((land_owner, obj))
+            else:
+                member_list.append(self.all_members[item])
+        return member_list
+
+    # ── Death & recording ────────────────────────────────────────────────────
+
+    def declare_dead(self, member: IslandMemberBase) -> None:
+        for loc in member.owned_land.copy():
+            self._discard_land(member, loc)
+        self.member_list_modify(drop=[member])
+        self.record_death.append(member)
+        self._logger.info(f"{member.name}死了.")
+
+    def _record_actions(
+        self,
+        record_name: str,
+        member_1: IslandMemberBase,
+        member_2: IslandMemberBase,
+        value_1: float,
+        value_2: Optional[float] = None,
+    ) -> None:
+        record_dict = self.record_action_dict[record_name]
+        record_dict[(member_1.id, member_2.id)] = (
+            record_dict.get((member_1.id, member_2.id), 0.0) + value_1
+        )
+        if value_2 is not None:
+            record_dict[(member_2.id, member_1.id)] = (
+                record_dict.get((member_2.id, member_1.id), 0.0) + value_2
+            )
+            self.record_total_dict[record_name][-1] += value_1 + value_2
+        else:
+            self.record_total_dict[record_name][-1] += value_1
+
+    def _record_init_per_period(self) -> None:
+        for key in self.record_action_dict.keys():
+            self.record_action_dict[key] = {}
+        for key in self.record_total_dict.keys():
+            self.record_total_dict[key].append(0)
+        self.record_total_consumption.append(0)
+        self.record_total_production.append(0)
+        self.record_born = []
+        self.record_death = []
+
+    # ── Persistence & logging ────────────────────────────────────────────────
+
+    def save_current_island(self, path: str) -> None:
+        path = path_decorator(path)
+        os.makedirs(path, exist_ok=True)
+        current_member_df = pd.concat(
+            [self.current_members[sur_id].save_to_row() for sur_id in range(self.current_member_num)],
+            axis=0,
+        )
+
+        info_df = pd.DataFrame(
+            {
+                "_create_from_file": [self._create_from_file],
+                "_file_name": [self._file_name],
+                "_seed": [self._random_seed],
+                "init_member_num": [self.init_member_num],
+                "current_member_num": [self.current_member_num],
+                "current_round": [self.current_round],
+                "land_shape": [f"{self.land.shape[0]} {self.land.shape[1]}"],
+            }
+        )
+
+        relationship_df = pd.DataFrame()
+        for rela in self.relationship_dict.values():
+            rela_df = pd.DataFrame(rela, index=None, columns=None)
+            relationship_df = pd.concat([relationship_df, rela_df], axis=0)
+
+        action_list = []
+        for action_name, action_dict in self.record_action_dict.items():
+            sub_action_info = [[key[0], key[1], value] for key, value in action_dict.items()]
+            sub_action_df = pd.DataFrame(
+                sub_action_info,
+                columns=[f"{action_name}_1", f"{action_name}_2", "value"],
+            )
+            action_list.append(sub_action_df)
+        action_list.append(pd.DataFrame([m.id for m in self.record_born], columns=["born"]))
+        action_list.append(pd.DataFrame([m.id for m in self.record_death], columns=["death"]))
+        action_df = pd.concat(action_list, axis=1)
+
+        land_df = pd.DataFrame(self.land.owner_id())
+
+        current_member_df.to_csv(path + "members.csv")
+        info_df.to_csv(path + "island_info.csv")
+        relationship_df.to_csv(path + "relationships.csv")
+        action_df.to_csv(path + "action.csv")
+        land_df.to_csv(path + "land.csv")
+
+    @classmethod
+    def load_island(cls, path: str):
+        path = path_decorator(path)
+        current_member_df = pd.read_csv(path + "members.csv")
+        info_df = pd.read_csv(path + "island_info.csv")
+        relationship_df = pd.read_csv(path + "relationships.csv")
+        action_df = pd.read_csv(path + "action.csv")
+        land_df = pd.read_csv(path + "land.csv")
+        return {
+            "members": current_member_df,
+            "info": info_df,
+            "relationships": relationship_df,
+            "actions": action_df,
+            "land": land_df,
+        }
+
+    def save_to_pickle(self, file_name: str) -> None:
+        sys.setrecursionlimit(500000)
+        with open(file_name, "wb") as handle:
+            pickle.dump(self, handle)
+
+    @classmethod
+    def load_from_pickle(cls, file_name: str) -> "GridIslandBase":
+        with open(file_name, "rb") as handle:
+            return pickle.load(handle)
+
+    def log_status(
+        self,
+        action: bool = False,
+        summary: bool = True,
+        members: bool = True,
+        log_instead_of_print: bool = True,
+    ) -> None:
+        log_str = "#" * 21 + f" {self.current_round:d} " + "#" * 21 + "\n"
+
+        if action:
+            for header, key in (
+                ("=" * 21 + " 攻击 " + "=" * 21, "attack"),
+                ("=" * 21 + " 给予 " + "=" * 21, "benefit"),
+                ("=" * 20 + " 给予土地 " + "=" * 20, "benefit_land"),
+            ):
+                log_str += header + "\n"
+                for (mem_1, mem_2), value in self.record_action_dict.get(key, {}).items():
+                    log_str += f"\t{self.all_members[mem_1]} --{value:.1f}-> {self.all_members[mem_2]} \n"
+
+        if summary:
+            log_str += "=" * 50 + "\n"
+            log_str += f"本轮出生：{self.record_born} \n"
+            log_str += f"本轮死亡：{self.record_death} \n"
+            log_str += f"本轮总给予：{self.record_total_dict['benefit'][-1]:.1f} \n"
+            log_str += f"本轮总攻击：{self.record_total_dict['attack'][-1]:.1f} \n"
+            log_str += f"本轮总产量：{self.record_total_production[-1]:.1f} \n"
+            log_str += f"本轮总消耗：{self.record_total_consumption[-1]:.1f} \n"
+
+        if members:
+            log_str += "=" * 50 + "\n"
+            log_str += "\t ID Sur_ID  姓名          年龄   血量    仓库    土地数 \n"
+            total_tiles = float(np.prod(self.land.shape))
+            for member in self.current_members:
+                space_after_name = " " * max(1, 10 - len(member.name))
+                mem_str = (
+                    f"\t[{member.id}, {member.surviver_id}] "
+                    f"{member.name}:{space_after_name}"
+                    f"   {member.age},"
+                    f"   {member.vitality:.1f},"
+                    f"   {member.cargo:.1f}"
+                    f"   {member.land_num:d}({100 * member.land_num / total_tiles:.1f}%)\n"
+                )
+                if not log_instead_of_print:
+                    mem_str = colored(member._current_color, mem_str)
+                log_str += mem_str
+
+        if log_instead_of_print:
+            self._logger.info(log_str)
+        else:
+            print(log_str)

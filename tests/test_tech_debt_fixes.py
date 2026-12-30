@@ -8,12 +8,12 @@ from unittest.mock import MagicMock
 import pytest
 from starlette.testclient import TestClient
 
-from kernel.schemas import ActionIntent, WorldConfig
-from kernel.world_kernel import WorldKernel
-from kernel.subprocess_sandbox import SubprocessSandbox
-from kernel.event_log import EventLog
-from kernel.store import Store
-from api.models import EventEnvelope
+from llm.kernel.schemas import ActionIntent, WorldConfig
+from llm.kernel.world_kernel import WorldKernel
+from llm.kernel.subprocess_sandbox import SubprocessSandbox
+from llm.kernel.event_log import EventLog
+from llm.kernel.store import Store
+from llm.api.models import EventEnvelope
 from scripts.run_server import build_app
 
 
@@ -101,7 +101,7 @@ class TestSandboxBuiltinRestrictions:
         config = WorldConfig(init_member_number=3, land_shape=(5, 5), random_seed=42)
         kernel = WorldKernel(config, save_path="/tmp/test_sandbox_open")
         kernel.begin_round()
-        from kernel.execution_sandbox import SandboxContext
+        from llm.kernel.execution_sandbox import SandboxContext
         ctx = SandboxContext(execution_engine=kernel._execution, member_index=0)
         code = "def agent_action(engine, idx):\n    open('/tmp/test_sandbox_probe', 'w')"
         result = sandbox.execute_agent_code(code, ctx)
@@ -114,7 +114,7 @@ class TestSandboxBuiltinRestrictions:
         config = WorldConfig(init_member_number=3, land_shape=(5, 5), random_seed=42)
         kernel = WorldKernel(config, save_path="/tmp/test_sandbox_import")
         kernel.begin_round()
-        from kernel.execution_sandbox import SandboxContext
+        from llm.kernel.execution_sandbox import SandboxContext
         ctx = SandboxContext(execution_engine=kernel._execution, member_index=0)
         code = "def agent_action(engine, idx):\n    __import__('os')"
         result = sandbox.execute_agent_code(code, ctx)
@@ -126,7 +126,7 @@ class TestSandboxBuiltinRestrictions:
         config = WorldConfig(init_member_number=3, land_shape=(5, 5), random_seed=42)
         kernel = WorldKernel(config, save_path="/tmp/test_sandbox_safe")
         kernel.begin_round()
-        from kernel.execution_sandbox import SandboxContext
+        from llm.kernel.execution_sandbox import SandboxContext
         ctx = SandboxContext(execution_engine=kernel._execution, member_index=0)
         code = (
             "def agent_action(engine, idx):\n"

@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from kernel.engine_proxy import EngineProxy
-from kernel.execution_sandbox import SandboxContext
-from kernel.mechanism_registry import MechanismRegistry
-from kernel.schemas import WorldConfig
-from kernel.subprocess_sandbox import SubprocessSandbox
-from kernel.world_kernel import WorldKernel
+from llm.kernel.engine_proxy import EngineProxy
+from llm.kernel.execution_sandbox import SandboxContext
+from llm.kernel.mechanism_registry import MechanismRegistry
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.subprocess_sandbox import SubprocessSandbox
+from llm.kernel.world_kernel import WorldKernel
 from scripts.agents import ollama_arena as arena
 from scripts.run_server import build_app
 
@@ -232,7 +232,7 @@ class TestBorderConquestBetrayalAndLongevity:
 
     def test_canary_preserves_member_identity_interaction_memory_and_alliances(self):
         """Regression: CanaryRunner deep-copy/restore must preserve all_members identity & interaction memory."""
-        from kernel.canary import CanaryRunner
+        from llm.kernel.canary import CanaryRunner
 
         wk = _make_kernel(members=4, land=(10, 10), seed=99)
         wk.begin_round()
@@ -413,7 +413,7 @@ class TestSmallLLMStrategicPromptAndDashboardUI:
         if not shutil.which("node"):
             pytest.skip("node not installed")
 
-        html = Path("static/dashboard.html").read_text(encoding="utf-8")
+        html = Path("llm/static/dashboard.html").read_text(encoding="utf-8")
         m = re.search(r"<script>([\s\S]*?)</script>", html)
         assert m is not None
         script_src = m.group(1)

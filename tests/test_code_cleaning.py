@@ -3,7 +3,7 @@ import tempfile
 
 import pytest
 
-from MetaIsland.metaIsland import IslandExecution
+from llm.MetaIsland.metaIsland import IslandExecution
 
 
 @pytest.fixture()

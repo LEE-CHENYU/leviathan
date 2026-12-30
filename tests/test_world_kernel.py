@@ -10,7 +10,7 @@ import pytest
 # Task 1 – Schema dataclass tests
 # ──────────────────────────────────────────────
 
-from kernel.schemas import (
+from llm.kernel.schemas import (
     ActionIntent,
     ActionResult,
     MechanismProposal,
@@ -239,7 +239,7 @@ class TestRoundReceipt:
 # Task 2 – Receipt hashing tests
 # ──────────────────────────────────────────────
 
-from kernel.receipt import canonical_json, compute_receipt_hash, compute_state_hash
+from llm.kernel.receipt import canonical_json, compute_receipt_hash, compute_state_hash
 
 
 class TestCanonicalJson:
@@ -334,7 +334,7 @@ class TestComputeReceiptHash:
 # Task 3 – ExecutionSandbox tests
 # ──────────────────────────────────────────────
 
-from kernel.execution_sandbox import (
+from llm.kernel.execution_sandbox import (
     InProcessSandbox,
     SandboxContext,
     SandboxResult,
@@ -431,7 +431,7 @@ class TestInProcessSandbox:
 
 import tempfile
 
-from kernel.world_kernel import WorldKernel
+from llm.kernel.world_kernel import WorldKernel
 
 
 class TestWorldKernelInit:
@@ -472,7 +472,7 @@ class TestWorldKernelInit:
 # Task 5 – Round lifecycle tests
 # ──────────────────────────────────────────────
 
-from kernel.schemas import ActionIntent, MechanismProposal
+from llm.kernel.schemas import ActionIntent, MechanismProposal
 
 
 class TestAcceptActions:
@@ -673,7 +673,7 @@ class TestGoldenDeterminism:
 # K11 – WorldKernel vs IslandExecution equivalence
 # ──────────────────────────────────────────────
 
-from MetaIsland.metaIsland import IslandExecution
+from llm.MetaIsland.metaIsland import IslandExecution
 
 
 def _sorted_member_dicts(snapshot):
@@ -815,7 +815,7 @@ class TestKernelIslandEquivalence:
 # SubprocessSandbox — EngineProxy tests
 # ──────────────────────────────────────────────
 
-from kernel.engine_proxy import EngineProxy, MemberProxy, LandProxy
+from llm.kernel.engine_proxy import EngineProxy, MemberProxy, LandProxy
 
 
 class TestEngineProxy:
@@ -897,7 +897,7 @@ class TestEngineProxy:
 # SubprocessSandbox tests
 # ──────────────────────────────────────────────
 
-from kernel.subprocess_sandbox import SubprocessSandbox
+from llm.kernel.subprocess_sandbox import SubprocessSandbox
 
 
 class TestSubprocessSandbox:
@@ -1038,7 +1038,7 @@ class TestApplyIntendedActions:
 # Phase 3 Task 1 – MechanismRegistry tests
 # ──────────────────────────────────────────────
 
-from kernel.mechanism_registry import MechanismRecord, MechanismRegistry
+from llm.kernel.mechanism_registry import MechanismRecord, MechanismRegistry
 
 
 class TestMechanismRegistry:
@@ -1143,7 +1143,7 @@ class TestMechanismRegistry:
 # Phase 3 Task 2 – JudgeAdapter tests
 # ──────────────────────────────────────────────
 
-from kernel.judge_adapter import DummyJudge, JudgeAdapter, JudgmentResult
+from llm.kernel.judge_adapter import DummyJudge, JudgeAdapter, JudgmentResult
 
 
 class TestJudgmentResult:
@@ -1197,7 +1197,7 @@ class TestJudgeAdapter:
 # Phase 3 Task 3 – Round Metrics tests
 # ──────────────────────────────────────────────
 
-from kernel.round_metrics import compute_gini, compute_round_metrics
+from llm.kernel.round_metrics import compute_gini, compute_round_metrics
 
 
 class TestGiniCoefficient:
@@ -1259,13 +1259,13 @@ class TestComputeRoundMetrics:
 # Phase 3 Task 4 – KernelDAGRunner tests
 # ──────────────────────────────────────────────
 
-from kernel.dag_runner import KernelDAGRunner
+from llm.kernel.dag_runner import KernelDAGRunner
 
 
 class TestKernelDAGRunner:
     def _make_kernel(self, tmp_path):
-        from kernel.schemas import WorldConfig
-        from kernel.world_kernel import WorldKernel
+        from llm.kernel.schemas import WorldConfig
+        from llm.kernel.world_kernel import WorldKernel
         config = WorldConfig(init_member_number=5, land_shape=(10, 10), random_seed=42)
         return WorldKernel(config, save_path=str(tmp_path))
 
@@ -1285,8 +1285,8 @@ class TestKernelDAGRunner:
         assert log.index("produce") < log.index("consume")
 
     def test_deterministic_across_runs(self, tmp_path):
-        from kernel.schemas import WorldConfig
-        from kernel.world_kernel import WorldKernel
+        from llm.kernel.schemas import WorldConfig
+        from llm.kernel.world_kernel import WorldKernel
         config = WorldConfig(init_member_number=5, land_shape=(10, 10), random_seed=42)
         k1 = WorldKernel(config, save_path=str(tmp_path / "k1"))
         k1.begin_round()
@@ -1318,8 +1318,8 @@ class TestKernelDAGRunner:
 
 class TestKernelDAGSettlement:
     def _make_kernel(self, tmp_path):
-        from kernel.schemas import WorldConfig
-        from kernel.world_kernel import WorldKernel
+        from llm.kernel.schemas import WorldConfig
+        from llm.kernel.world_kernel import WorldKernel
         config = WorldConfig(init_member_number=5, land_shape=(10, 10), random_seed=42)
         return WorldKernel(config, save_path=str(tmp_path))
 
@@ -1348,8 +1348,8 @@ class TestKernelDAGSettlement:
         assert receipt.judge_results == []
 
     def test_settle_round_still_deterministic(self, tmp_path):
-        from kernel.schemas import WorldConfig
-        from kernel.world_kernel import WorldKernel
+        from llm.kernel.schemas import WorldConfig
+        from llm.kernel.world_kernel import WorldKernel
         config = WorldConfig(init_member_number=5, land_shape=(10, 10), random_seed=42)
         k1 = WorldKernel(config, save_path=str(tmp_path / "k1"))
         k1.begin_round()
@@ -1365,7 +1365,7 @@ class TestKernelDAGSettlement:
 # Phase 4 – Constitution tests
 # ──────────────────────────────────────────────
 
-from kernel.constitution import Constitution, load_constitution
+from llm.kernel.constitution import Constitution, load_constitution
 
 
 class TestConstitution:
@@ -1427,7 +1427,7 @@ world_rules:
         assert c.world_rules["test_rule"] == "Open rule"
 
 
-from kernel.oracle import OracleIdentity
+from llm.kernel.oracle import OracleIdentity
 
 
 class TestOracleIdentity:
@@ -1555,7 +1555,7 @@ class TestKernelConstitutionAndSigning:
         d["oracle_signature"] = None
         canonical = _json.dumps(d, sort_keys=True, separators=(",", ":"),
                                ensure_ascii=False, default=str).encode("utf-8")
-        from kernel.oracle import OracleIdentity
+        from llm.kernel.oracle import OracleIdentity
         assert OracleIdentity.verify_with_public_key(
             receipt.world_public_key, canonical, receipt.oracle_signature
         ) is True
@@ -1565,48 +1565,48 @@ class TestConstitutionNewClauses:
     """Tests for the new canary/recovery/voting constitution clauses."""
 
     def test_kernel_clauses_include_canary_before_commit(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "canary_before_commit" in c.kernel_clauses
         assert "canary" in c.kernel_clauses["canary_before_commit"].lower()
 
     def test_kernel_clauses_include_recovery_accessibility(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "recovery_accessibility" in c.kernel_clauses
         assert "checkpoint" in c.kernel_clauses["recovery_accessibility"].lower()
 
     def test_governance_clauses_include_voting_process(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "voting_process" in c.governance_clauses
         assert "majority" in c.governance_clauses["voting_process"].lower()
 
     def test_governance_clauses_include_activation_timing(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "activation_timing" in c.governance_clauses
         assert "deadline" in c.governance_clauses["activation_timing"].lower()
 
     def test_governance_clauses_include_judge_role(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "judge_role" in c.governance_clauses
         assert "advisory" in c.governance_clauses["judge_role"].lower()
 
     def test_governance_clauses_include_canary_divergence_threshold(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         assert "canary_divergence_threshold" in c.governance_clauses
 
     def test_kernel_clauses_are_immutable(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         with pytest.raises(ValueError, match="immutable"):
             c.amend_kernel("canary_before_commit", "changed")
 
     def test_governance_clauses_are_amendable(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         old_version = c.version
         c.amend_governance("voting_process", "Weighted voting by vitality")
@@ -1614,7 +1614,7 @@ class TestConstitutionNewClauses:
         assert c.version == old_version + 1
 
     def test_constitution_hash_changes_on_governance_amendment(self):
-        from kernel.constitution import Constitution
+        from llm.kernel.constitution import Constitution
         c = Constitution.default()
         hash_before = c.compute_hash()
         c.amend_governance("voting_process", "Supermajority required")

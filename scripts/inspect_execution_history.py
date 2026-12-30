@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from utils import eval_metrics
-from utils.eval_metrics import (
+from llm.utils import eval_metrics
+from llm.utils.eval_metrics import (
     combine_round_metrics,
     EXPECTED_ROUND_METRICS,
     fallback_metrics,

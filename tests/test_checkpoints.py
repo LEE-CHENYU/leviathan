@@ -9,9 +9,9 @@ Tests cover:
 """
 
 import pytest
-from kernel.schemas import WorldConfig
-from kernel.world_kernel import WorldKernel
-from kernel.store import Store
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.world_kernel import WorldKernel
+from llm.kernel.store import Store
 
 
 # ── Store snapshot listing tests ─────────────────
@@ -147,12 +147,12 @@ class TestWorldKernelCheckpoints:
 class TestAutoCheckpoint:
     def test_execution_has_collect_snapshot(self):
         """IslandExecution should have _collect_mechanism_snapshot method."""
-        from MetaIsland.metaIsland import IslandExecution
+        from llm.MetaIsland.metaIsland import IslandExecution
         assert hasattr(IslandExecution, "_collect_mechanism_snapshot")
 
     def test_execution_has_get_available_checkpoints(self):
         """IslandExecution should have get_available_checkpoints method."""
-        from MetaIsland.metaIsland import IslandExecution
+        from llm.MetaIsland.metaIsland import IslandExecution
         assert hasattr(IslandExecution, "get_available_checkpoints")
 
 
@@ -162,7 +162,7 @@ class TestRecoveryAsMechanism:
     def test_recovery_proposal_goes_through_canary(self):
         """A recovery proposal is just code that calls restore_checkpoint.
         It should go through canary testing like any other mechanism."""
-        from kernel.canary import CanaryRunner
+        from llm.kernel.canary import CanaryRunner
 
         class FakeMember:
             def __init__(self, id, vitality=50.0, cargo=10.0, land_num=2):

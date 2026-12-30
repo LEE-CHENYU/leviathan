@@ -1,6 +1,6 @@
 import pytest
 
-from utils.eval_metrics import fallback_metrics
+from llm.utils.eval_metrics import fallback_metrics
 
 
 def test_fallback_metrics_survival_std_and_error_tags():

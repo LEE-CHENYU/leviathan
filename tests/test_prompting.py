@@ -1,4 +1,4 @@
-from MetaIsland.meta_island_prompting import IslandExecutionPromptingMixin
+from llm.MetaIsland.meta_island_prompting import IslandExecutionPromptingMixin
 
 
 class _PromptingStub(IslandExecutionPromptingMixin):

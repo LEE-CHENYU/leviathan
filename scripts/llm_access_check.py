@@ -7,7 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "llm" / "config" / "models.yaml"
 
 load_dotenv()
 

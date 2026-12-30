@@ -9,7 +9,7 @@ Tests cover:
 
 import pytest
 from unittest.mock import MagicMock, patch
-from kernel.canary import CanaryRunner, CanaryReport, _compact_member_stats
+from llm.kernel.canary import CanaryRunner, CanaryReport, _compact_member_stats
 
 
 # ── Helpers ──────────────────────────────────────
@@ -131,7 +131,7 @@ class TestCanaryReportPersisted:
         }
         code = "def propose_modification(execution_engine):\n    pass\n"
 
-        from MetaIsland.nodes.canary_node import CanaryNode
+        from llm.MetaIsland.nodes.canary_node import CanaryNode
         node = CanaryNode()
         context = {"execution": engine}
         proposals = [{"code": code, "member_id": 0, "proposal_id": "prop_0"}]
@@ -164,7 +164,7 @@ class TestCanaryReportSerialization:
 
 class TestReviewNodePendingQueue:
     def test_proposals_accumulate_across_calls(self):
-        from MetaIsland.nodes.canary_node import AgentReviewNode
+        from llm.MetaIsland.nodes.canary_node import AgentReviewNode
         engine = FakeExecution()
         engine.execution_history = {
             "rounds": [{"mechanism_modifications": {"attempts": []}}]
@@ -192,7 +192,7 @@ class TestReviewNodePendingQueue:
 
 class TestReviewNodeMajorityVote:
     def test_majority_yes_activates(self):
-        from MetaIsland.nodes.canary_node import AgentReviewNode
+        from llm.MetaIsland.nodes.canary_node import AgentReviewNode
         engine = FakeExecution()  # 3 members -> majority = 2
         engine.execution_history = {
             "rounds": [{"mechanism_modifications": {"attempts": []}}]
@@ -214,7 +214,7 @@ class TestReviewNodeMajorityVote:
         assert "p1" not in engine.pending_proposals
 
     def test_majority_no_rejects(self):
-        from MetaIsland.nodes.canary_node import AgentReviewNode
+        from llm.MetaIsland.nodes.canary_node import AgentReviewNode
         engine = FakeExecution()
         engine.execution_history = {
             "rounds": [{"mechanism_modifications": {"attempts": []}}]
@@ -235,7 +235,7 @@ class TestReviewNodeMajorityVote:
         assert "p1" not in engine.pending_proposals
 
     def test_clean_canary_stays_pending_until_voted(self):
-        from MetaIsland.nodes.canary_node import AgentReviewNode
+        from llm.MetaIsland.nodes.canary_node import AgentReviewNode
         engine = FakeExecution()
         engine.execution_history = {
             "rounds": [{"mechanism_modifications": {"attempts": []}}]
@@ -260,7 +260,7 @@ class TestReviewNodeMajorityVote:
         assert len(result["approved"]) == 1
 
     def test_canary_error_auto_rejects(self):
-        from MetaIsland.nodes.canary_node import AgentReviewNode
+        from llm.MetaIsland.nodes.canary_node import AgentReviewNode
         engine = FakeExecution()
         engine.execution_history = {
             "rounds": [{"mechanism_modifications": {"attempts": []}}]
@@ -280,8 +280,8 @@ class TestReviewNodeMajorityVote:
 class TestDAGNewPhaseOrder:
     def test_graph_has_canary_and_review_nodes(self):
         """Test that the default graph includes canary and agent_review nodes."""
-        from MetaIsland.graph_engine import ExecutionGraph
-        from MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
+        from llm.MetaIsland.graph_engine import ExecutionGraph
+        from llm.MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
 
         graph = ExecutionGraph()
         canary = CanaryNode()
@@ -295,8 +295,8 @@ class TestDAGNewPhaseOrder:
 
     def test_canary_feeds_into_review(self):
         """Canary node output connects to agent_review input."""
-        from MetaIsland.graph_engine import ExecutionGraph
-        from MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
+        from llm.MetaIsland.graph_engine import ExecutionGraph
+        from llm.MetaIsland.nodes.canary_node import CanaryNode, AgentReviewNode
 
         graph = ExecutionGraph()
         canary = CanaryNode()
@@ -321,7 +321,7 @@ class TestJudgeAdvisory:
 
     def test_judge_has_advisory_method(self):
         """The Judge class has the judge_proposal_advisory method."""
-        from MetaIsland.judge import Judge
+        from llm.MetaIsland.judge import Judge
         assert hasattr(Judge, "judge_proposal_advisory")
 
     def test_canary_runner_accepts_judge_param(self):

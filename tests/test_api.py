@@ -10,7 +10,7 @@ import pytest
 # Task 1 – Pydantic response model tests
 # ──────────────────────────────────────────────
 
-from api.models import (
+from llm.api.models import (
     AgentDiscovery,
     EventEnvelope,
     RoundInfo,
@@ -85,9 +85,9 @@ class TestModels:
 # Task 2 – Dependency injection tests
 # ──────────────────────────────────────────────
 
-from api.deps import create_app_state, get_event_log, get_kernel
-from kernel.schemas import WorldConfig
-from kernel.world_kernel import WorldKernel
+from llm.api.deps import create_app_state, get_event_log, get_kernel
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.world_kernel import WorldKernel
 
 
 class TestDeps:
@@ -123,7 +123,7 @@ class TestDeps:
 
 from starlette.testclient import TestClient
 
-from api.app import create_app
+from llm.api.app import create_app
 
 
 def _make_test_client(members=5, seed=42):
@@ -349,8 +349,8 @@ class TestServerIntegration:
 
 from fastapi import Depends, Request
 
-from api.auth import APIKeyAuth
-from api.deps import get_auth
+from llm.api.auth import APIKeyAuth
+from llm.api.deps import get_auth
 
 
 def _add_protected_route(app):
@@ -454,7 +454,7 @@ class TestAuthEnabled:
 # Phase 2 — Agent registry tests
 # ──────────────────────────────────────────────
 
-from api.registry import AgentRecord, AgentRegistry
+from llm.api.registry import AgentRecord, AgentRegistry
 
 
 class TestAgentRegistry:
@@ -519,7 +519,7 @@ class TestAgentRegistry:
 # Phase 2 — RoundState tests
 # ──────────────────────────────────────────────
 
-from api.round_state import PendingAction, RoundState
+from llm.api.round_state import PendingAction, RoundState
 
 
 class TestRoundState:
@@ -585,7 +585,7 @@ class TestRoundState:
 # Phase 2 — New models tests
 # ──────────────────────────────────────────────
 
-from api.models import (
+from llm.api.models import (
     AgentRegisterRequest,
     AgentRegisterResponse,
     AgentProfileResponse,
@@ -633,8 +633,8 @@ class TestPhase2Models:
 # Phase 2 — App wiring tests
 # ──────────────────────────────────────────────
 
-from api.registry import AgentRegistry as AgentRegistryWiring
-from api.round_state import RoundState as RoundStateWiring
+from llm.api.registry import AgentRegistry as AgentRegistryWiring
+from llm.api.round_state import RoundState as RoundStateWiring
 
 
 class TestPhase2AppWiring:
@@ -817,8 +817,8 @@ class TestSimLoopIntegration:
         assert len(pending) == 1
 
         # Execute through subprocess sandbox
-        from kernel.subprocess_sandbox import SubprocessSandbox
-        from kernel.execution_sandbox import SandboxContext
+        from llm.kernel.subprocess_sandbox import SubprocessSandbox
+        from llm.kernel.execution_sandbox import SandboxContext
 
         sandbox = SubprocessSandbox()
         for pa in pending:
@@ -843,14 +843,14 @@ class TestSimLoopIntegration:
 # Phase 3 — Mechanism models + round state proposals
 # ──────────────────────────────────────────────
 
-from api.models import (
+from llm.api.models import (
     MechanismProposeRequest,
     MechanismProposeResponse,
     MechanismResponse,
     MetricsResponse,
     JudgeStatsResponse,
 )
-from api.round_state import PendingProposal
+from llm.api.round_state import PendingProposal
 
 
 class TestPhase3Models:
@@ -901,7 +901,7 @@ class TestPendingProposal:
         assert pp.member_id == 5
 
     def test_round_state_submit_proposal(self):
-        from api.round_state import RoundState
+        from llm.api.round_state import RoundState
         rs = RoundState()
         rs.open_submissions(round_id=1, pace=10.0)
         pp = PendingProposal(
@@ -910,7 +910,7 @@ class TestPendingProposal:
         assert rs.submit_proposal(pp) is True
 
     def test_round_state_drain_proposals(self):
-        from api.round_state import RoundState
+        from llm.api.round_state import RoundState
         rs = RoundState()
         rs.open_submissions(round_id=1, pace=10.0)
         pp = PendingProposal(
@@ -1049,7 +1049,7 @@ class TestMetricsEndpoints:
         kernel = app.state.leviathan["kernel"]
         event_log = app.state.leviathan["event_log"]
         import dataclasses
-        from api.models import EventEnvelope
+        from llm.api.models import EventEnvelope
         for i in range(3):
             kernel.begin_round()
             receipt = kernel.settle_round(seed=i + 1)
@@ -1067,7 +1067,7 @@ class TestMetricsEndpoints:
         kernel = app.state.leviathan["kernel"]
         event_log = app.state.leviathan["event_log"]
         import dataclasses
-        from api.models import EventEnvelope
+        from llm.api.models import EventEnvelope
         for i in range(5):
             kernel.begin_round()
             receipt = kernel.settle_round(seed=i + 1)
@@ -1215,7 +1215,7 @@ class TestPhase4WorldEndpoint:
 # ── Phase 4: Moderator Auth, Admin Routes, Ban Enforcement Tests ──
 
 
-from api.auth import APIKeyAuth
+from llm.api.auth import APIKeyAuth
 
 
 class TestModeratorAuth:
@@ -1368,15 +1368,15 @@ class TestBanEnforcement:
 
 class TestModeratorState:
     def test_moderator_pause_flag(self):
-        from kernel.moderator import ModeratorState
+        from llm.kernel.moderator import ModeratorState
         ms = ModeratorState()
         assert ms.paused is False
         ms.paused = True
         assert ms.paused is True
 
     def test_moderator_stores_snapshots(self):
-        from kernel.moderator import ModeratorState
-        from kernel.schemas import WorldSnapshot
+        from llm.kernel.moderator import ModeratorState
+        from llm.kernel.schemas import WorldSnapshot
         ms = ModeratorState(max_snapshots=3)
         for i in range(5):
             snap = WorldSnapshot(
@@ -1391,7 +1391,7 @@ class TestModeratorState:
         assert ms.get_snapshot_for_round(4) is not None
 
     def test_moderator_hash_key(self):
-        from kernel.moderator import ModeratorState
+        from llm.kernel.moderator import ModeratorState
         h = ModeratorState.hash_key("test_key")
         assert isinstance(h, str)
         assert len(h) == 16
@@ -1470,7 +1470,7 @@ class TestPhase4Integration:
         """Verify that a receipt's signature can be cryptographically verified."""
         import dataclasses
         import json as _json
-        from kernel.oracle import OracleIdentity
+        from llm.kernel.oracle import OracleIdentity
 
         kernel = full_client.app.state.leviathan["kernel"]
         kernel.begin_round()

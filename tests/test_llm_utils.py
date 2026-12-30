@@ -1,7 +1,7 @@
 import pytest
 
-from MetaIsland.analyze import _fallback_analysis_text
-from MetaIsland.llm_utils import (
+from llm.MetaIsland.analyze import _fallback_analysis_text
+from llm.MetaIsland.llm_utils import (
     EmptyLLMResponseError,
     build_code_stats,
     build_prompt_diagnostics,
@@ -11,7 +11,7 @@ from MetaIsland.llm_utils import (
     extract_request_metadata,
     merge_prompt_sections,
 )
-from MetaIsland.metaIsland import IslandExecution
+from llm.MetaIsland.metaIsland import IslandExecution
 
 
 def test_ensure_non_empty_response_strips_and_raises():

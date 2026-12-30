@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from api.app import create_app
-from api.models import EventEnvelope
-from kernel.schemas import WorldConfig
-from kernel.world_kernel import WorldKernel
+from llm.api.app import create_app
+from llm.api.models import EventEnvelope
+from llm.kernel.schemas import WorldConfig
+from llm.kernel.world_kernel import WorldKernel
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +84,9 @@ def _simulation_loop(
     The loop exits cleanly when *stop_event* is set or
     *max_rounds* is reached (0 means unlimited).
     """
-    from kernel.subprocess_sandbox import SubprocessSandbox
-    from kernel.execution_sandbox import SandboxContext
-    from kernel.canary import CanaryRunner
+    from llm.kernel.subprocess_sandbox import SubprocessSandbox
+    from llm.kernel.execution_sandbox import SandboxContext
+    from llm.kernel.canary import CanaryRunner
 
     sandbox = SubprocessSandbox()
     rounds_completed = 0
@@ -192,7 +192,7 @@ def _simulation_loop(
                     })
 
             # ── Activate newly approved mechanisms ──
-            from kernel.conservation import check_deltas_conservation, clamp_member_delta
+            from llm.kernel.conservation import check_deltas_conservation, clamp_member_delta
             for rec in approved_recs:
                 try:
                     ctx = SandboxContext(

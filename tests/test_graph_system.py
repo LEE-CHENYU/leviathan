@@ -9,10 +9,10 @@ import os
 # Add MetaIsland to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from MetaIsland.graph_engine import ExecutionGraph, ExecutionNode
-from MetaIsland.contracts import ContractEngine
-from MetaIsland.physics import PhysicsEngine
-from MetaIsland.judge import Judge
+from llm.MetaIsland.graph_engine import ExecutionGraph, ExecutionNode
+from llm.MetaIsland.contracts import ContractEngine
+from llm.MetaIsland.physics import PhysicsEngine
+from llm.MetaIsland.judge import Judge
 
 
 class SimpleTestNode(ExecutionNode):
