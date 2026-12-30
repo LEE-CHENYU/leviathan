@@ -324,3 +324,33 @@ class Store:
         )
         self._conn.commit()
         return cur.rowcount
+
+    def clear_events(self) -> None:
+        """Delete all persisted events (used on full world reset)."""
+        self._conn.execute("DELETE FROM events")
+        self._conn.commit()
+
+    def clear_mechanisms(self) -> None:
+        """Delete all persisted mechanisms and round submission records."""
+        self._conn.execute("DELETE FROM mechanisms")
+        self._conn.execute("DELETE FROM mechanism_submissions")
+        self._conn.commit()
+
+    def clear_snapshots(self) -> None:
+        """Delete all persisted rollback snapshots."""
+        self._conn.execute("DELETE FROM snapshots")
+        self._conn.commit()
+
+    def clear_idempotency_keys(self) -> None:
+        """Delete all persisted idempotency keys."""
+        self._conn.execute("DELETE FROM idempotency_keys")
+        self._conn.commit()
+
+    def clear_all(self) -> None:
+        """Atomically clear all persisted world tables (used on full world reset)."""
+        with self._conn:
+            self._conn.execute("DELETE FROM events")
+            self._conn.execute("DELETE FROM mechanisms")
+            self._conn.execute("DELETE FROM mechanism_submissions")
+            self._conn.execute("DELETE FROM snapshots")
+            self._conn.execute("DELETE FROM idempotency_keys")

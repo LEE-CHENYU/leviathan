@@ -105,16 +105,40 @@ def propose(headers, round_id, me, others, metrics):
     if pop > 30 and gini < 0.3:
         return  # world is fine
     if pop < 20:
-        desc = "Land productivity bonus: all members gain +5% cargo from land holdings"
+        desc = "Frontier charter: levy surplus cargo (>30) from non-expanders to fund active expanders"
         code = """def propose_modification(execution_engine):
+    pool, expanders = 0.0, []
     for m in execution_engine.current_members:
-        m.cargo = m.cargo + m.land_num * 0.5
+        if m.last_round_actions.get('expand', 0) > 0:
+            expanders.append(m)
+        elif m.cargo > 30.0:
+            levy = min(m.cargo, min(5.0, (m.cargo - 30.0) * 0.12))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and expanders:
+        share = pool / len(expanders)
+        for m in expanders:
+            m.cargo += share
 """
     elif me["vitality"] > 70:
-        desc = "Expansion incentive: members with more land get +2 vitality per round"
+        desc = "Territorial tribute: tax hoarded cargo (>35) from idle members into a vitality reserve for major landholders"
         code = """def propose_modification(execution_engine):
-    for m in execution_engine.current_members:
-        m.vitality = min(m.vitality + m.land_num * 2.0, 100.0)
+    members = execution_engine.current_members
+    if len(members) < 2:
+        return
+    avg_land = sum(m.land_num for m in members) / len(members)
+    pool, lords = 0.0, []
+    for m in members:
+        if m.land_num > avg_land:
+            lords.append(m)
+        elif m.cargo > 35.0:
+            levy = min(m.cargo, min(4.0, (m.cargo - 35.0) * 0.10))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and lords:
+        share = pool / len(lords)
+        for m in lords:
+            m.vitality = min(100.0, m.vitality + share)
 """
     else:
         return

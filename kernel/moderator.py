@@ -69,6 +69,11 @@ class ModeratorState:
             return self._store.snapshot_count()
         return len(self._snapshot_history)
 
+    def clear_snapshots(self) -> None:
+        if self._store:
+            self._store.clear_snapshots()
+        self._snapshot_history.clear()
+
     def to_dict(self) -> dict:
         return {
             "paused": self.paused,

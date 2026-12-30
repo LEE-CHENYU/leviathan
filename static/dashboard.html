@@ -1,0 +1,2668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leviathan — Live World Observer</title>
+  <style>
+    :root {
+      --bg: #080a0f;
+      --bg-elev: #0e121a;
+      --card: #121722;
+      --card-hover: #171e2c;
+      --border: #1f2839;
+      --border-strong: #2d3a52;
+      --text: #94a3b8;
+      --text-dim: #64748b;
+      --bright: #e2e8f0;
+      --white: #f8fafc;
+      --trade: #34d399;
+      --trade-bg: rgba(52, 211, 153, 0.12);
+      --attack: #f87171;
+      --attack-bg: rgba(248, 113, 113, 0.14);
+      --land: #fbbf24;
+      --land-bg: rgba(251, 191, 36, 0.13);
+      --msg: #38bdf8;
+      --msg-bg: rgba(56, 189, 248, 0.12);
+      --law: #a78bfa;
+      --law-bg: rgba(167, 139, 250, 0.14);
+      --mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    a { color: var(--msg); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top Command Bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(8, 10, 15, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      font-family: var(--mono);
+      font-size: 16px;
+      letter-spacing: 0.14em;
+      color: var(--white);
+      font-weight: 700;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+    }
+    .pill.live { background: rgba(52,211,153,0.14); color: var(--trade); border-color: rgba(52,211,153,0.3); }
+    .pill.paused { background: rgba(251,191,36,0.14); color: var(--land); border-color: rgba(251,191,36,0.3); }
+    .pill.offline { background: rgba(248,113,113,0.15); color: var(--attack); border-color: rgba(248,113,113,0.3); }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+    .season-pill {
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--bright);
+    }
+    .season-Spring { color: #4ade80; border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); }
+    .season-Summer { color: #facc15; border-color: rgba(250,204,21,0.35); background: rgba(250,204,21,0.08); }
+    .season-Autumn { color: #fb923c; border-color: rgba(251,146,60,0.35); background: rgba(251,146,60,0.08); }
+    .season-Winter { color: #60a5fa; border-color: rgba(96,165,250,0.4); background: rgba(96,165,250,0.12); }
+
+    .round-meter {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 210px;
+    }
+    .round-meter .label {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--bright);
+      white-space: nowrap;
+    }
+    .bar-track {
+      flex: 1;
+      height: 6px;
+      background: #1a2233;
+      border-radius: 999px;
+      overflow: hidden;
+      min-width: 90px;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--msg), var(--law));
+      border-radius: 999px;
+      transition: width 0.25s linear;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--card);
+      color: var(--bright);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    button:hover { background: var(--card-hover); border-color: #475569; }
+    button:active { transform: translateY(1px); }
+    button.danger { color: var(--attack); border-color: rgba(248,113,113,0.4); }
+    button.danger:hover { background: rgba(248,113,113,0.12); }
+    button.active {
+      background: rgba(56,189,248,0.16);
+      border-color: rgba(56,189,248,0.5);
+      color: var(--white);
+    }
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    button:disabled:hover {
+      background: var(--card);
+      border-color: var(--border-strong);
+    }
+
+    main {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 16px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    #error-banner {
+      display: none;
+      background: var(--attack-bg);
+      border: 1px solid rgba(248,113,113,0.4);
+      color: #fecaca;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1000px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .kpi .k-lbl {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
+    }
+    .kpi .k-val {
+      font-family: var(--mono);
+      font-size: 21px;
+      font-weight: 700;
+      color: var(--white);
+    }
+    .kpi .k-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+    }
+
+    /* Primary 2-column stage */
+    .stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1120px) {
+      .stage { grid-template-columns: 1fr; }
+    }
+
+    .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-head {
+      padding: 10px 14px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .panel-head h2 {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--bright);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .panel-body {
+      padding: 12px 14px;
+    }
+
+    /* Map area */
+    .map-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #07090e;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 10px;
+      min-height: 410px;
+    }
+    #map-canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      cursor: crosshair;
+      border-radius: 4px;
+    }
+    #map-tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 200;
+      background: rgba(11, 15, 24, 0.96);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 11px;
+      color: var(--bright);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      display: none;
+      max-width: 260px;
+    }
+    .map-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--text);
+      align-items: center;
+      justify-content: space-between;
+    }
+    .legend-items { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; }
+    .swatch-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+    .swatch-dash { display: inline-block; width: 16px; height: 0; border-top: 2px dashed; }
+
+    .chip-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .chip.on {
+      background: rgba(148, 163, 184, 0.16);
+      border-color: var(--bright);
+      color: var(--white);
+    }
+    .chip.on.c-attack { background: var(--attack-bg); border-color: var(--attack); color: var(--attack); }
+    .chip.on.c-trade { background: var(--trade-bg); border-color: var(--trade); color: var(--trade); }
+    .chip.on.c-msg { background: var(--msg-bg); border-color: var(--msg); color: var(--msg); }
+    .chip.on.c-law { background: var(--law-bg); border-color: var(--law); color: var(--law); }
+    .chip.on.c-land { background: var(--land-bg); border-color: var(--land); color: var(--land); }
+
+    .round-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .round-nav button { padding: 2px 7px; font-size: 11px; }
+
+    /* Sub-grid under Map: Interaction Graph + Economy Charts */
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 16px;
+    }
+    @media (max-width: 780px) { .sub-grid { grid-template-columns: 1fr; } }
+
+    .svg-box {
+      width: 100%;
+      background: #090c12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    /* Chronicle & Comms — block layout prevents Safari/WebKit flex-squishing */
+    .scroll-list {
+      display: block;
+      max-height: 380px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 4px;
+    }
+    .scroll-list > * + * { margin-top: 8px; }
+    .scroll-list.comms-list { max-height: 240px; }
+    .scroll-list::-webkit-scrollbar { width: 6px; }
+    .scroll-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+
+    .round-group {
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0c1018;
+      overflow: hidden;
+    }
+    .round-group-hdr {
+      padding: 5px 10px;
+      background: #101622;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .ev-row {
+      padding: 6px 10px;
+      border-bottom: 1px solid rgba(31, 40, 57, 0.55);
+      font-size: 12px;
+      color: var(--bright);
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+    .ev-row:last-child { border-bottom: none; }
+    .ev-tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .ev-tag.attack { background: var(--attack-bg); color: var(--attack); }
+    .ev-tag.offer { background: var(--trade-bg); color: var(--trade); }
+    .ev-tag.offer_land, .ev-tag.expand { background: var(--land-bg); color: var(--land); }
+    .ev-tag.message { background: var(--msg-bg); color: var(--msg); }
+    .ev-tag.law { background: var(--law-bg); color: var(--law); }
+    .ev-tag.birth { background: rgba(244,114,182,0.18); color: #f472b6; }
+    .ev-tag.death { background: rgba(239,68,68,0.28); color: #fca5a5; }
+
+    .agent-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-weight: 600;
+      color: var(--white);
+      cursor: pointer;
+    }
+    .agent-badge:hover { text-decoration: underline; }
+    .agent-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* Comms bubble */
+    .comm-item {
+      flex-shrink: 0;
+      background: #0c111a;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--msg);
+      border-radius: 6px;
+      padding: 7px 10px;
+    }
+    .comm-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      margin-bottom: 3px;
+    }
+    .comm-text {
+      color: var(--white);
+      font-size: 12px;
+      font-style: italic;
+    }
+
+    /* Laws / Mechanisms */
+    .law-card {
+      flex-shrink: 0;
+      background: #0c1018;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .law-card.status-active { border-left: 3px solid var(--trade); }
+    .law-card.status-pending_vote, .law-card.status-canary_clean, .law-card.status-canary_flagged { border-left: 3px solid var(--land); }
+    .law-card.status-rejected { border-left: 3px solid var(--attack); opacity: 0.72; }
+    .law-card.status-superseded { border-left: 3px solid var(--text-dim); opacity: 0.65; }
+    .law-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .law-title { color: var(--white); font-weight: 600; font-size: 12px; }
+    .law-status {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .law-status.active { background: var(--trade-bg); color: var(--trade); }
+    .law-status.pending { background: var(--land-bg); color: var(--land); }
+    .law-status.rejected { background: var(--attack-bg); color: var(--attack); }
+    .law-status.superseded { background: rgba(100,116,139,0.2); color: var(--text); }
+    .vote-bar {
+      height: 5px;
+      background: #1a2233;
+      border-radius: 4px;
+      overflow: hidden;
+      display: flex;
+    }
+    .vote-yes { background: var(--trade); height: 100%; }
+    .vote-no { background: var(--attack); height: 100%; }
+    details summary {
+      cursor: pointer;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--msg);
+      user-select: none;
+    }
+    pre.code-block {
+      margin-top: 6px;
+      background: #06080d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #cbd5e1;
+      overflow-x: auto;
+      white-space: pre;
+      line-height: 1.4;
+    }
+
+    /* Roster Table & Inspector */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-dim);
+      background: #0c1018;
+    }
+    tbody tr { cursor: pointer; transition: background 0.12s; }
+    tbody tr:hover { background: var(--card-hover); }
+    tbody tr.selected { background: rgba(56, 189, 248, 0.10); }
+    tbody tr.dead { opacity: 0.5; }
+    td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .mini-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 105px;
+    }
+    .mini-track {
+      flex: 1;
+      height: 6px;
+      background: #1a2233;
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+    .mini-fill { height: 100%; border-radius: 999px; }
+    .spoil-tick {
+      position: absolute;
+      top: 0; bottom: 0; width: 1px;
+      background: rgba(251,191,36,0.7);
+    }
+
+    .inspector {
+      margin-top: 12px;
+      background: #0b0f17;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 14px;
+      display: none;
+    }
+    .inspector.open { display: block; }
+    .insp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 14px;
+      margin-top: 10px;
+    }
+    @media (max-width: 900px) { .insp-grid { grid-template-columns: 1fr; } }
+
+    .empty-note {
+      color: var(--text-dim);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 14px 8px;
+      text-align: center;
+    }
+    .pos { color: var(--trade); }
+    .neg { color: var(--attack); }
+
+    /* World Event + Live Headline Banner */
+    .ticker-bar {
+      background: linear-gradient(90deg, rgba(18, 23, 34, 0.96), rgba(14, 18, 26, 0.92));
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .event-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: #0d1320;
+      color: var(--bright);
+    }
+    .event-monsoon { color: #34d399; border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.10); }
+    .event-drought { color: #fb923c; border-color: rgba(251,146,60,0.45); background: rgba(251,146,60,0.12); }
+    .event-trade_fair { color: #2dd4bf; border-color: rgba(45,212,191,0.45); background: rgba(45,212,191,0.10); }
+    .event-frontier_boom { color: #fbbf24; border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.10); }
+    .event-border_fever { color: #f87171; border-color: rgba(248,113,113,0.50); background: rgba(248,113,113,0.14); }
+    .headline-text {
+      font-size: 12.5px;
+      color: var(--white);
+      font-weight: 500;
+      flex: 1;
+      min-width: 240px;
+    }
+
+    /* Strategic War-Room Strip */
+    .strat-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+      gap: 14px;
+    }
+    @media (max-width: 1020px) { .strat-strip { grid-template-columns: 1fr; } }
+
+    .power-bar-wrap {
+      position: relative;
+      height: 16px;
+      background: #090c13;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      margin-bottom: 8px;
+    }
+    .power-seg {
+      height: 100%;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      border-right: 1px solid rgba(8, 10, 15, 0.7);
+      min-width: 3px;
+    }
+    .power-seg:hover { opacity: 0.85; }
+    .hegemon-line {
+      position: absolute;
+      left: 30%;
+      top: 0;
+      bottom: 0;
+      border-left: 1px dashed rgba(248, 113, 113, 0.75);
+      pointer-events: none;
+    }
+    .bloc-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      font-size: 11px;
+    }
+    .bloc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.08);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--bright);
+    }
+    .frontier-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      background: rgba(248, 113, 113, 0.09);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: #fecaca;
+    }
+
+    .landmark-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 8px;
+    }
+    .lm-card {
+      background: #0b0f18;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .lm-card.claimed { border-color: rgba(251, 191, 36, 0.38); }
+    .lm-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--white);
+      font-weight: 600;
+    }
+    .lm-bonus {
+      font-size: 10px;
+      color: var(--text);
+      line-height: 1.3;
+    }
+    .stance-pill {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--bright);
+      letter-spacing: 0.03em;
+    }
+    .stance-CONQUER, .stance-RAID { background: var(--attack-bg); border-color: rgba(248,113,113,0.45); color: var(--attack); }
+    .stance-TRADE, .stance-COALITION { background: var(--trade-bg); border-color: rgba(52,211,153,0.45); color: var(--trade); }
+    .stance-FORTIFY, .stance-WINTER_PREP { background: var(--msg-bg); border-color: rgba(56,189,248,0.45); color: var(--msg); }
+    .stance-EXPAND { background: var(--land-bg); border-color: rgba(251,191,36,0.45); color: var(--land); }
+    .stance-HEGEMON_CHECK { background: var(--law-bg); border-color: rgba(167,139,250,0.45); color: var(--law); }
+    .voter-dots {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .v-pill {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .v-pill.yes { background: rgba(52,211,153,0.16); color: var(--trade); border: 1px solid rgba(52,211,153,0.35); }
+    .v-pill.no { background: rgba(248,113,113,0.16); color: var(--attack); border: 1px solid rgba(248,113,113,0.35); }
+    .ev-tag.build { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+    .ev-tag.site { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
+    .ev-tag.world { background: rgba(167, 139, 250, 0.20); color: #ddd6fe; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>LEVIATHAN</h1>
+      <span id="conn-pill" class="pill offline"><span class="dot"></span><span id="conn-text">connecting</span></span>
+      <span id="season-pill" class="season-pill">Spring 1.05x</span>
+    </div>
+
+    <div class="round-meter">
+      <span class="label" id="round-label">Round —</span>
+      <div class="bar-track"><div class="bar-fill" id="round-progress" style="width:0%"></div></div>
+      <span class="label" id="round-timer">—</span>
+    </div>
+
+    <div class="controls">
+      <button id="btn-pause" onclick="togglePause()" style="display:none">Pause</button>
+      <button class="danger" id="btn-reset" onclick="resetWorld()" style="display:none">Reset World</button>
+      <a href="/about" style="font-family:var(--mono);font-size:11px;padding:0 4px;">About</a>
+      <a href="/docs" target="_blank" style="font-family:var(--mono);font-size:11px;padding:0 4px;">API</a>
+    </div>
+  </header>
+
+  <main>
+    <div id="error-banner"></div>
+
+    <!-- Live Season Forecast & Narrator Headline -->
+    <div class="ticker-bar" id="event-ticker">
+      <span class="event-badge" id="world-event-pill">🌱 Year 1 · Spring 1.05x</span>
+      <span class="headline-text" id="round-headline">Waiting for island events…</span>
+    </div>
+
+    <!-- KPI Strip -->
+    <div class="kpi-grid">
+      <div class="kpi"><span class="k-lbl">Population</span><span class="k-val" id="k-pop">—</span><span class="k-sub" id="k-pop-sub">alive</span></div>
+      <div class="kpi"><span class="k-lbl">Avg Vitality</span><span class="k-val" id="k-vit">—</span><span class="k-sub" id="k-vit-sub">total —</span></div>
+      <div class="kpi"><span class="k-lbl">Trade Volume</span><span class="k-val" id="k-trade" style="color:var(--trade)">—</span><span class="k-sub" id="k-trade-sub">this round</span></div>
+      <div class="kpi"><span class="k-lbl">Conflicts</span><span class="k-val" id="k-conf" style="color:var(--attack)">—</span><span class="k-sub" id="k-conf-sub">this round</span></div>
+      <div class="kpi"><span class="k-lbl">Inequality (Gini)</span><span class="k-val" id="k-gini">—</span><span class="k-sub" id="k-gini-sub">vitality spread</span></div>
+      <div class="kpi"><span class="k-lbl">Standing Laws</span><span class="k-val" id="k-laws" style="color:var(--law)">—</span><span class="k-sub" id="k-laws-sub">0 voting</span></div>
+    </div>
+
+    <!-- Strategic War-Room Strip: Power Balance + World Structures -->
+    <div class="strat-strip">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>⚔️ Power Balance &amp; Coalition Blocs</h2>
+          <span class="mono" style="font-size:10px;color:var(--text-dim)">dashed line = 30% hegemon threshold</span>
+        </div>
+        <div class="panel-body">
+          <div class="power-bar-wrap" id="power-bar">
+            <div class="hegemon-line" title="30% Hegemon Alert"></div>
+          </div>
+          <div class="bloc-row" id="coalition-strip">
+            <span class="mono" style="font-size:10px;color:var(--text-dim)">No coalitions formed yet</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>🏛️ World Map Sites</h2>
+          <span class="mono" style="font-size:10px;color:var(--text-dim)" id="struct-summary">0/3 claimed</span>
+        </div>
+        <div class="panel-body">
+          <div class="landmark-grid" id="landmarks-grid">
+            <div class="empty-note">Loading map sites…</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Primary 2-column stage -->
+    <div class="stage">
+      <!-- LEFT: Map + Interaction Graph + Charts -->
+      <div class="col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>🗺️ Territory, Terrain &amp; Map Sites</h2>
+            <div class="chip-row">
+              <button class="chip on c-trade" data-layer="terrain" onclick="toggleLayer('terrain', this)">🌿 Terrain</button>
+              <button class="chip on c-land" data-layer="sites" onclick="toggleLayer('sites', this)">🏛️ Sites</button>
+              <button class="chip on c-attack" data-layer="frontiers" onclick="toggleLayer('frontiers', this)">🔥 Frontiers</button>
+              <button class="chip on c-attack" data-layer="attack" onclick="toggleLayer('attack', this)">⚔️ Raids</button>
+              <button class="chip on c-trade" data-layer="offer" onclick="toggleLayer('offer', this)">🤝 Trade</button>
+              <button class="chip on c-msg" data-layer="message" onclick="toggleLayer('message', this)">💬 Comms</button>
+              <button class="chip on" data-layer="allies" onclick="toggleLayer('allies', this)">🛡️ Allies</button>
+              <span class="round-nav">
+                <button id="btn-map-prev" onclick="stepMapRound(-1)" title="Previous round">&lsaquo;</button>
+                <span id="map-round-badge" style="min-width:54px;text-align:center;color:var(--bright)">Live</span>
+                <button id="btn-map-next" onclick="stepMapRound(1)" title="Next round">&rsaquo;</button>
+                <button id="btn-map-live" class="active" onclick="pinLiveRound()" title="Jump to live">Live</button>
+              </span>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="map-wrap">
+              <canvas id="map-canvas" width="560" height="440"></canvas>
+            </div>
+            <div class="map-legend">
+              <div class="legend-items">
+                <span class="legend-item"><span class="swatch-line" style="background:#16a34a"></span>Fertile Grove 1.25x</span>
+                <span class="legend-item"><span class="swatch-line" style="background:var(--attack)"></span>Raid / Border Conquest</span>
+                <span class="legend-item"><span class="swatch-line" style="background:var(--trade)"></span>Trade</span>
+                <span class="legend-item"><span class="swatch-dash" style="border-color:var(--msg)"></span>Msg</span>
+                <span class="legend-item">💎 Oasis · 🏰 Citadel · 🏪 Bazaar</span>
+              </div>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)" id="map-hint">Hover tile for terrain, site &amp; owner · Click to inspect</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 id="graph-panel-title">🕸️ Alliance &amp; Rivalry Graph</h2>
+              <div class="chip-row">
+                <button class="chip on c-trade" onclick="setGraphTab('relations', this)">🕸️ Relations</button>
+                <button class="chip c-law" onclick="setGraphTab('dynasty', this)">🧬 Dynasty</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="svg-box">
+                <svg id="network-svg" viewBox="0 0 340 250" width="100%" height="235"></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>📈 Survival, Trade &amp; Conflict</h2>
+              <span class="mono" style="font-size:10px;color:var(--text-dim)">blue bands = Winter</span>
+            </div>
+            <div class="panel-body">
+              <div class="svg-box">
+                <svg id="chart-svg" viewBox="0 0 420 250" width="100%" height="235"></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Live Chronicle + Diplomatic Comms + Standing Laws -->
+      <div class="col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>📜 Live Chronicle</h2>
+            <div class="chip-row" id="chronicle-filters">
+              <button class="chip on" onclick="setChronicleFilter('key', this)" title="Key interactions (hides routine messages & small law ticks)">Highlights</button>
+              <button class="chip" onclick="setChronicleFilter('all', this)">All</button>
+              <button class="chip c-attack" onclick="setChronicleFilter('attack', this)">⚔️</button>
+              <button class="chip c-trade" onclick="setChronicleFilter('offer', this)">🤝</button>
+              <button class="chip c-msg" onclick="setChronicleFilter('message', this)">💬</button>
+              <button class="chip c-law" onclick="setChronicleFilter('law', this)">⚖️</button>
+              <button class="chip c-land" onclick="setChronicleFilter('land', this)">🗺️</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list" id="chronicle-list">
+              <div class="empty-note">Waiting for round events…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>💬 Diplomatic Comms</h2>
+            <span class="mono" style="font-size:10px;color:var(--text-dim)" id="comms-count">0 messages</span>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list comms-list" id="comms-list">
+              <div class="empty-note">No diplomatic messages yet…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>⚖️ Standing Laws &amp; Governance</h2>
+            <div class="chip-row">
+              <button class="chip on c-trade" onclick="setLawTab('active', this)">Active</button>
+              <button class="chip c-land" onclick="setLawTab('voting', this)">Voting</button>
+              <button class="chip" onclick="setLawTab('all', this)">All</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="scroll-list" style="max-height:260px" id="laws-list">
+              <div class="empty-note">No laws proposed yet…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom: Member Roster + Agent Inspector -->
+    <div class="panel">
+      <div class="panel-head">
+        <h2>👥 Island Citizens &amp; Strategy Inspector</h2>
+        <span class="mono" style="font-size:10px;color:var(--text-dim)">Click any citizen to inspect their Python action code, memory &amp; comms</span>
+      </div>
+      <div class="panel-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Citizen</th>
+                <th>Stance</th>
+                <th class="num">Power</th>
+                <th>Vitality</th>
+                <th>Cargo <span style="font-weight:400;color:var(--text-dim)">(cap)</span></th>
+                <th class="num">Land</th>
+                <th>Sites &amp; Bldgs</th>
+                <th class="num">Net/r</th>
+                <th class="num">Age</th>
+                <th>Allies</th>
+                <th>Last Round</th>
+              </tr>
+            </thead>
+            <tbody id="roster-body">
+              <tr><td colspan="11" class="empty-note">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="agent-inspector" class="inspector"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="map-tooltip"></div>
+
+  <script>
+    const BASE = window.location.origin;
+
+    // Distinct, accessible palette for up to 16 members across generations
+    const PALETTE = [
+      '#f97316', // 0 orange (Expansionist)
+      '#34d399', // 1 emerald (Diplomat)
+      '#38bdf8', // 2 sky (Strategist)
+      '#a78bfa', // 3 violet (Reformer)
+      '#fbbf24', // 4 amber (Merchant)
+      '#f472b6', // 5 pink (Gen-1+)
+      '#2dd4bf', // 6 teal
+      '#fb7185', // 7 rose
+      '#818cf8', // 8 indigo
+      '#a3e635', // 9 lime
+      '#22d3ee', // 10 cyan
+      '#e879f9', // 11 fuchsia
+      '#facc15', // 12 yellow
+      '#60a5fa', // 13 blue
+      '#4ade80', // 14 green
+      '#fb923c', // 15 tangerine
+    ];
+
+    const TERRAIN_INFO = {
+      F: { name: 'Fertile Grove', mult: 1.25, empty: '#11291e', emptyAlt: '#0e241a', dot: '#22c55e' },
+      P: { name: 'Plains', mult: 1.00, empty: '#0d121c', emptyAlt: '#0b0f18', dot: '#475569' },
+    };
+    const LANDMARK_META = {
+      oasis: { icon: '💎', short: 'OAS', color: '#34d399' },
+      citadel: { icon: '🏰', short: 'CIT', color: '#f87171' },
+      market: { icon: '🏪', short: 'BAZ', color: '#fbbf24' },
+    };
+
+    const state = {
+      data: null,
+      worldId: null,
+      roundCache: {}, // round_id -> { round_id, events, owner_grid?, members?, season?, season_multiplier? }
+      layers: { terrain: true, sites: true, frontiers: true, attack: true, offer: true, message: true, allies: true },
+      graphTab: 'relations',
+      chronicleFilter: 'key',
+      lawTab: 'active',
+      selectedMemberId: null,
+      pinnedRoundId: null, // null = live latest round
+      lastFetchMs: 0,
+      deadlineSnapshot: null,
+      mapGeom: null,
+      lastKeys: { chronicle: '', comms: '', laws: '' },
+      lastRenderKey: '',
+      refreshInFlight: false,
+      openLawIds: new Set(),
+    };
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function memberColor(id) {
+      const idx = Math.abs(Number(id) || 0) % PALETTE.length;
+      return PALETTE[idx];
+    }
+
+    function memberLabel(id) {
+      const dir = state.data && state.data.member_directory;
+      const info = dir && dir[String(id)];
+      if (info && info.name) return info.name;
+      const live = ((state.data && state.data.snapshot && state.data.snapshot.members) || []).find(m => m.id === Number(id));
+      if (live && live.name) return live.name;
+      return (info && info.agent_name) || (live && live.agent_name) || ('m' + id);
+    }
+
+    function badgeHtml(id) {
+      const col = memberColor(id);
+      const label = esc(memberLabel(id));
+      return `<span class="agent-badge" onclick="selectMember(${Number(id)})"><span class="agent-dot" style="background:${col}"></span>${label}</span>`;
+    }
+
+    function seasonForRound(r) {
+      const p = ((Math.max(1, r) - 1) % 12);
+      if (p < 3) return { name: 'Spring', icon: '🌱', mult: 1.05 };
+      if (p < 6) return { name: 'Summer', icon: '☀️', mult: 1.20 };
+      if (p < 9) return { name: 'Autumn', icon: '🍂', mult: 1.00 };
+      return { name: 'Winter', icon: '❄️', mult: 0.72 };
+    }
+
+    function setGraphTab(tab, btn) {
+      state.graphTab = tab;
+      btn.parentElement.querySelectorAll('.chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      const hdr = document.getElementById('graph-panel-title');
+      if (hdr) {
+        hdr.textContent = tab === 'dynasty' ? '🧬 Multi-Generation Dynasty Tree' : '🕸️ Alliance & Rivalry Graph';
+      }
+      renderNetwork();
+    }
+
+    function toggleLayer(name, btn) {
+      state.layers[name] = !state.layers[name];
+      btn.classList.toggle('on', state.layers[name]);
+      renderMap();
+    }
+
+    function setChronicleFilter(f, btn) {
+      state.chronicleFilter = f;
+      document.querySelectorAll('#chronicle-filters .chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      renderChronicle();
+    }
+
+    function setLawTab(tab, btn) {
+      state.lawTab = tab;
+      btn.parentElement.querySelectorAll('.chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      renderLaws();
+    }
+
+    function selectMember(id) {
+      state.selectedMemberId = (state.selectedMemberId === id) ? null : id;
+      renderRoster();
+      renderInspector();
+      renderMap();
+      renderNetwork();
+    }
+
+    function syncRoundCache(data) {
+      const wid = data?.world?.world_id || null;
+      if (state.worldId && wid && state.worldId !== wid) {
+        state.roundCache = {};
+        state.pinnedRoundId = null;
+        state.selectedMemberId = null;
+        state.lastKeys = { chronicle: '', comms: '', laws: '' };
+        state.lastRenderKey = '';
+        state.openLawIds.clear();
+      }
+      state.worldId = wid;
+
+      const snaps = data?.round_snapshots || {};
+      const ch = data?.chronicle || [];
+
+      for (const c of ch) {
+        const rid = Number(c.round_id);
+        if (!Number.isFinite(rid)) continue;
+        const entry = state.roundCache[rid] || { round_id: rid, events: [] };
+        entry.events = c.events || [];
+        const rs = snaps[String(rid)];
+        if (rs && rs.owner_grid) {
+          entry.owner_grid = rs.owner_grid;
+          entry.members = rs.members || [];
+          entry.season = rs.season;
+          entry.season_multiplier = rs.season_multiplier;
+        }
+        state.roundCache[rid] = entry;
+      }
+
+      for (const [k, rs] of Object.entries(snaps)) {
+        const rid = Number(k);
+        if (!Number.isFinite(rid) || !rs || !rs.owner_grid) continue;
+        const entry = state.roundCache[rid] || { round_id: rid, events: [] };
+        entry.owner_grid = rs.owner_grid;
+        entry.members = rs.members || [];
+        entry.season = rs.season;
+        entry.season_multiplier = rs.season_multiplier;
+        state.roundCache[rid] = entry;
+      }
+
+      // Bound cache size while keeping the currently pinned round intact
+      const keys = Object.keys(state.roundCache).map(Number).sort((a, b) => a - b);
+      while (keys.length > 200) {
+        const dropIdx = keys.findIndex(k => k !== state.pinnedRoundId);
+        if (dropIdx === -1) break;
+        delete state.roundCache[keys[dropIdx]];
+        keys.splice(dropIdx, 1);
+      }
+    }
+
+    function getAvailableMapRounds() {
+      const ids = Object.keys(state.roundCache).map(Number).filter(Number.isFinite);
+      ids.sort((a, b) => a - b);
+      return ids;
+    }
+
+    function reconstructHistoricalGrid(targetRoundId, liveGrid) {
+      // Fallback when talking to a server that does not emit round_snapshots:
+      // unwind expand & offer_land events backwards from the live grid.
+      const grid = liveGrid.map(row => row.slice());
+      const rows = grid.length;
+      const cols = rows ? grid[0].length : 0;
+      const rounds = getAvailableMapRounds();
+      for (let i = rounds.length - 1; i >= 0; i--) {
+        const rid = rounds[i];
+        if (rid <= targetRoundId) break;
+        const entry = state.roundCache[rid];
+        const evs = (entry && entry.events) || [];
+        for (let j = evs.length - 1; j >= 0; j--) {
+          const ev = evs[j];
+          if (!ev || !ev.coord) continue;
+          const [r, c] = ev.coord;
+          if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
+          if (ev.type === 'expand') {
+            if (grid[r][c] === ev.actor_id) grid[r][c] = -1;
+          } else if (ev.type === 'offer_land') {
+            if (grid[r][c] === ev.target_id) grid[r][c] = ev.actor_id;
+          }
+        }
+      }
+      return grid;
+    }
+
+    function stepMapRound(delta) {
+      const rounds = getAvailableMapRounds();
+      if (!rounds.length) return;
+      const latestRid = rounds[rounds.length - 1];
+      const cur = state.pinnedRoundId ?? latestRid;
+      const idx = rounds.indexOf(cur);
+      const baseIdx = idx === -1 ? rounds.length - 1 : idx;
+      const nextIdx = Math.max(0, Math.min(rounds.length - 1, baseIdx + delta));
+      if (nextIdx === rounds.length - 1 && delta > 0) {
+        state.pinnedRoundId = null;
+      } else {
+        state.pinnedRoundId = rounds[nextIdx];
+      }
+      renderMap();
+    }
+
+    function pinLiveRound() {
+      state.pinnedRoundId = null;
+      renderMap();
+    }
+
+    async function togglePause() {
+      if (!state.data || !state.data.world.open_admin) return;
+      const paused = state.data.world.paused;
+      const ep = paused ? '/v1/admin/resume' : '/v1/admin/pause';
+      try {
+        const res = await fetch(BASE + ep, { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.lastRenderKey = '';
+        await refresh(true);
+      } catch (e) {
+        showError('Pause/Resume failed: ' + e.message);
+      }
+    }
+
+    async function resetWorld() {
+      if (!state.data || !state.data.world.open_admin) return;
+      if (!confirm('Reset the island to Round 1 with a fresh random map? Running bots will automatically re-join.')) return;
+      try {
+        const res = await fetch(BASE + '/v1/admin/reset', { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.pinnedRoundId = null;
+        state.selectedMemberId = null;
+        state.worldId = null;
+        state.roundCache = {};
+        state.lastKeys = { chronicle: '', comms: '', laws: '' };
+        state.lastRenderKey = '';
+        state.openLawIds.clear();
+        await refresh(true);
+      } catch (e) {
+        showError('Reset failed: ' + e.message);
+      }
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('error-banner');
+      if (msg) { el.textContent = msg; el.style.display = 'block'; }
+      else { el.style.display = 'none'; }
+    }
+
+    function getDisplayRoundState() {
+      const snap = state.data && state.data.snapshot;
+      if (!snap || !snap.land || !snap.land.owner_grid) return null;
+
+      const rounds = getAvailableMapRounds();
+      const latestRid = rounds.length ? rounds[rounds.length - 1] : null;
+
+      let isHistorical = false;
+      let entry = null;
+      if (state.pinnedRoundId !== null) {
+        if (state.roundCache[state.pinnedRoundId]) {
+          entry = state.roundCache[state.pinnedRoundId];
+          isHistorical = true;
+        } else {
+          state.pinnedRoundId = null;
+        }
+      }
+
+      if (!entry && latestRid !== null) {
+        entry = state.roundCache[latestRid];
+      }
+
+      if (!entry) {
+        return {
+          round_id: state.data?.world?.round_id || snap.round_id || 0,
+          events: [],
+          owner_grid: snap.land.owner_grid,
+          members: snap.members || [],
+          isHistorical: false,
+          rounds,
+        };
+      }
+
+      let grid;
+      let members;
+      if (entry.owner_grid) {
+        grid = entry.owner_grid;
+        members = entry.members || [];
+      } else if (isHistorical) {
+        grid = reconstructHistoricalGrid(entry.round_id, snap.land.owner_grid);
+        members = snap.members || [];
+      } else {
+        grid = snap.land.owner_grid;
+        members = snap.members || [];
+      }
+
+      return {
+        round_id: entry.round_id,
+        events: entry.events || [],
+        owner_grid: grid,
+        members,
+        isHistorical,
+        rounds,
+      };
+    }
+
+    // ──────────────────────────────────────────────
+    // 0. Strategic War-Room Strip (World Event, Power Balance, Landmarks)
+    // ──────────────────────────────────────────────
+    function renderStrategicStrip() {
+      const d = state.data;
+      if (!d) return;
+      const w = d.world || {};
+      const land = (d.snapshot && d.snapshot.land) || {};
+      const strat = d.strategic_summary || {};
+      const rid = Math.max(1, Number(w.round_id || 1));
+      const yearNum = Math.floor((rid - 1) / 12) + 1;
+      const sInfo = seasonForRound(rid);
+      const roundsToWinter = (10 - ((rid - 1) % 12 + 1) + 12) % 12;
+      const evPill = document.getElementById('world-event-pill');
+      if (evPill) {
+        const wTag = sInfo.name === 'Winter' ? ' · harsh harvest' : ` · ${roundsToWinter}r to Winter`;
+        evPill.className = `event-badge ${sInfo.name === 'Winter' ? 'event-drought' : 'event-monsoon'}`;
+        evPill.textContent = `${sInfo.icon} Year ${yearNum} · ${sInfo.name} ${sInfo.mult.toFixed(2)}x${wTag}`;
+      }
+      const hlEl = document.getElementById('round-headline');
+      if (hlEl) {
+        hlEl.textContent = strat.round_headline || 'Waiting for round settlement…';
+      }
+
+      // Stacked Power Balance Bar
+      const pBar = document.getElementById('power-bar');
+      if (pBar) {
+        let ranking = strat.power_ranking || [];
+        if (!ranking.length && d.snapshot && d.snapshot.members) {
+          const ms = d.snapshot.members;
+          const tot = Math.max(1, ms.reduce((acc, m) => acc + (m.power_score || m.vitality || 1), 0));
+          ranking = ms.slice().sort((a, b) => (b.power_score || b.vitality) - (a.power_score || a.vitality)).map(m => ({
+            member_id: m.id,
+            power_score: m.power_score || Math.round(m.vitality || 0),
+            power_share_pct: Number((100 * (m.power_score || m.vitality || 1) / tot).toFixed(1)),
+          }));
+        }
+        const segs = ranking.map(r => {
+          const col = memberColor(r.member_id);
+          const lbl = memberLabel(r.member_id);
+          const wPct = Math.max(2, Number(r.power_share_pct || 0));
+          return `<div class="power-seg" style="width:${wPct}%;background:${col}" onclick="selectMember(${r.member_id})" title="${esc(lbl)}: ${r.power_share_pct}% power (score ${r.power_score})"></div>`;
+        }).join('');
+        pBar.innerHTML = segs + '<div class="hegemon-line" title="30% Hegemon Alert"></div>';
+      }
+
+      // Coalition Blocs & Contested Borders
+      const cStrip = document.getElementById('coalition-strip');
+      if (cStrip) {
+        const pills = [];
+        const coalitions = strat.coalitions || [];
+        coalitions.forEach((c, idx) => {
+          const names = (c.member_ids || []).map(id => badgeHtml(id)).join('<span style="color:var(--text-dim)">+</span>');
+          pills.push(`<span class="bloc-pill">🛡️ Bloc ${idx + 1} (${c.power_share_pct}%): ${names}</span>`);
+        });
+        const contested = strat.contested_borders || [];
+        contested.slice(0, 4).forEach(cb => {
+          pills.push(`<span class="frontier-pill">🔥 ${badgeHtml(cb.a_id)} ⚔ ${badgeHtml(cb.b_id)} (${cb.border_tiles})</span>`);
+        });
+        cStrip.innerHTML = pills.length
+          ? pills.join('')
+          : '<span class="mono" style="font-size:10px;color:var(--text-dim)">Independent realms — no alliance blocs or hostile borders yet</span>';
+      }
+
+      // World Map Sites Grid
+      const lmGrid = document.getElementById('landmarks-grid');
+      const stSum = document.getElementById('struct-summary');
+      const landmarks = land.landmarks || [];
+      if (stSum) {
+        const claimedCount = landmarks.filter(lm => lm.owner_id !== null && lm.owner_id !== undefined).length;
+        stSum.textContent = `${claimedCount}/${landmarks.length} sites claimed`;
+      }
+      if (lmGrid) {
+        if (!landmarks.length) {
+          lmGrid.innerHTML = '<div class="empty-note">Standard terrain map (no world landmarks)</div>';
+        } else {
+          lmGrid.innerHTML = landmarks.map(lm => {
+            const meta = LANDMARK_META[lm.kind] || { icon: '🏛️', color: '#fbbf24' };
+            const claimed = lm.owner_id !== null && lm.owner_id !== undefined;
+            const ownerHtml = claimed
+              ? badgeHtml(lm.owner_id)
+              : `<span class="mono" style="font-size:10px;color:var(--text-dim)">Unclaimed (${lm.coord[0]},${lm.coord[1]})</span>`;
+            return `
+              <div class="lm-card${claimed ? ' claimed' : ''}">
+                <div class="lm-top">
+                  <span>${meta.icon} ${esc(lm.name)}</span>
+                </div>
+                <div class="lm-bonus">${esc(lm.bonus || '')}</div>
+                <div style="margin-top:2px;font-size:11px">${ownerHtml}</div>
+              </div>`;
+          }).join('');
+        }
+      }
+    }
+
+    // ──────────────────────────────────────────────
+    // 1. Interactive 2D Territory & Interaction Map
+    // ──────────────────────────────────────────────
+    function renderMap() {
+      const canvas = document.getElementById('map-canvas');
+      const ctx = canvas.getContext('2d');
+      const display = getDisplayRoundState();
+      if (!display || !display.owner_grid || !display.owner_grid.length) return;
+
+      const grid = display.owner_grid;
+      const displayMembers = display.members || [];
+      const rows = grid.length;
+      const cols = grid[0].length;
+      const dpr = window.devicePixelRatio || 1;
+      const wrapW = Math.min(620, Math.max(360, canvas.parentElement.clientWidth - 20));
+      const cell = Math.max(18, Math.floor(Math.min(wrapW / cols, 460 / rows)));
+      const pad = 16;
+      const cssW = cols * cell + pad * 2;
+      const cssH = rows * cell + pad * 2;
+      const pxW = Math.round(cssW * dpr);
+      const pxH = Math.round(cssH * dpr);
+
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.style.width = cssW + 'px';
+        canvas.style.height = cssH + 'px';
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      state.mapGeom = {
+        rows,
+        cols,
+        cell,
+        pad,
+        grid,
+        members: displayMembers,
+        roundId: display.round_id,
+        isHistorical: display.isHistorical,
+      };
+
+      const roundEvents = display.events || [];
+      const badge = document.getElementById('map-round-badge');
+      badge.textContent = display.isHistorical ? `R${display.round_id}` : `Live R${display.round_id}`;
+      badge.style.color = display.isHistorical ? 'var(--land)' : 'var(--bright)';
+
+      const rounds = display.rounds || [];
+      const curIdx = rounds.indexOf(display.round_id);
+      const prevBtn = document.getElementById('btn-map-prev');
+      const nextBtn = document.getElementById('btn-map-next');
+      const liveBtn = document.getElementById('btn-map-live');
+      if (prevBtn) prevBtn.disabled = rounds.length < 2 || curIdx <= 0;
+      if (nextBtn) nextBtn.disabled = !display.isHistorical || rounds.length < 2 || curIdx >= rounds.length - 1;
+      if (liveBtn) liveBtn.classList.toggle('active', !display.isHistorical);
+
+      const hint = document.getElementById('map-hint');
+      if (hint) {
+        hint.textContent = display.isHistorical
+          ? `Viewing Round ${display.round_id} history · Click Live to resume`
+          : 'Hover tile for stats · Click territory to inspect';
+      }
+
+      // Track newly expanded / transferred / conquered tiles this round
+      const newTiles = new Set();
+      const conqueredTiles = new Set();
+      for (const ev of roundEvents) {
+        if ((ev.type === 'expand' || ev.type === 'offer_land') && ev.coord) {
+          newTiles.add(ev.coord[0] + ',' + ev.coord[1]);
+        } else if (ev.type === 'attack' && ev.captured_tile) {
+          conqueredTiles.add(ev.captured_tile[0] + ',' + ev.captured_tile[1]);
+        }
+      }
+
+      const snapLand = (state.data && state.data.snapshot && state.data.snapshot.land) || {};
+      const terrainGrid = snapLand.terrain_grid || [];
+      const landmarks = snapLand.landmarks || [];
+      const landmarkByCoord = {};
+      for (const lm of landmarks) {
+        if (lm.coord) landmarkByCoord[lm.coord[0] + ',' + lm.coord[1]] = lm;
+      }
+      const allyPairSet = new Set();
+      for (const m of displayMembers) {
+        for (const aid of (m.allies || [])) {
+          allyPairSet.add(Math.min(m.id, aid) + '-' + Math.max(m.id, aid));
+        }
+      }
+      const isHostilePair = (a, b) => a >= 0 && b >= 0 && a !== b && !allyPairSet.has(Math.min(a, b) + '-' + Math.max(a, b));
+
+      // Clear background
+      ctx.fillStyle = '#07090e';
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      // Draw tiles + compute centroids per living owner
+      const sums = {};
+      const selId = state.selectedMemberId;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const owner = grid[r][c];
+          const x = pad + c * cell;
+          const y = pad + r * cell;
+          const tCode = (terrainGrid[r] && terrainGrid[r][c]) || 'P';
+          const tMeta = TERRAIN_INFO[tCode] || TERRAIN_INFO.P;
+
+          if (owner < 0) {
+            if (state.layers.terrain && terrainGrid.length) {
+              ctx.fillStyle = (r + c) % 2 === 0 ? tMeta.empty : tMeta.emptyAlt;
+            } else {
+              ctx.fillStyle = (r + c) % 2 === 0 ? '#0d121c' : '#0b0f18';
+            }
+            ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+            if (state.layers.terrain && tCode === 'F') {
+              ctx.fillStyle = 'rgba(34, 197, 94, 0.30)';
+              ctx.fillRect(x + 3, y + 3, 3, 3);
+            }
+          } else {
+            const col = memberColor(owner);
+            const isDim = selId !== null && selId !== owner;
+            ctx.globalAlpha = isDim ? 0.25 : 0.72;
+            ctx.fillStyle = col;
+            ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+            ctx.globalAlpha = 1.0;
+
+            // Subtle fertile groove marker in bottom-left corner of owned tile
+            if (state.layers.terrain && terrainGrid.length && tCode === 'F') {
+              ctx.fillStyle = 'rgba(134, 239, 172, 0.80)';
+              ctx.fillRect(x + 3, y + cell - 6, 4, 3);
+            }
+
+            // Crisp polity outer borders
+            ctx.strokeStyle = isDim ? 'rgba(255,255,255,0.12)' : col;
+            ctx.lineWidth = (selId === owner) ? 2.2 : 1.4;
+            const topOwner = r === 0 ? -2 : grid[r - 1][c];
+            const botOwner = r === rows - 1 ? -2 : grid[r + 1][c];
+            const leftOwner = c === 0 ? -2 : grid[r][c - 1];
+            const rightOwner = c === cols - 1 ? -2 : grid[r][c + 1];
+            const topDiff = topOwner !== owner;
+            const botDiff = botOwner !== owner;
+            const leftDiff = leftOwner !== owner;
+            const rightDiff = rightOwner !== owner;
+            ctx.beginPath();
+            if (topDiff) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + cell - 1, y + 1); }
+            if (botDiff) { ctx.moveTo(x + 1, y + cell - 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+            if (leftDiff) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + 1, y + cell - 1); }
+            if (rightDiff) { ctx.moveTo(x + cell - 1, y + 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+            ctx.stroke();
+
+            // Contested hostile frontier edge glow
+            if (state.layers.frontiers && !isDim) {
+              const hasHostileEdge = isHostilePair(owner, topOwner) || isHostilePair(owner, botOwner) || isHostilePair(owner, leftOwner) || isHostilePair(owner, rightOwner);
+              if (hasHostileEdge) {
+                ctx.save();
+                ctx.strokeStyle = '#fb7185';
+                ctx.lineWidth = 2.4;
+                ctx.setLineDash([3, 2]);
+                ctx.beginPath();
+                if (isHostilePair(owner, topOwner)) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + cell - 1, y + 1); }
+                if (isHostilePair(owner, botOwner)) { ctx.moveTo(x + 1, y + cell - 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+                if (isHostilePair(owner, leftOwner)) { ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + 1, y + cell - 1); }
+                if (isHostilePair(owner, rightOwner)) { ctx.moveTo(x + cell - 1, y + 1); ctx.lineTo(x + cell - 1, y + cell - 1); }
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
+
+            // Conquered tile (crimson-gold) vs newly expanded tile (white)
+            const keyRC = r + ',' + c;
+            if (conqueredTiles.has(keyRC)) {
+              ctx.strokeStyle = '#f87171';
+              ctx.lineWidth = 2.4;
+              ctx.strokeRect(x + 3, y + 3, cell - 6, cell - 6);
+            } else if (newTiles.has(keyRC)) {
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(x + 3, y + 3, cell - 6, cell - 6);
+            }
+
+            if (!sums[owner]) sums[owner] = { sx: 0, sy: 0, n: 0, tiles: [] };
+            sums[owner].sx += x + cell / 2;
+            sums[owner].sy += y + cell / 2;
+            sums[owner].n += 1;
+            sums[owner].tiles.push({ x: x + cell / 2, y: y + cell / 2 });
+          }
+
+          // World Map Sites layer
+          if (state.layers.sites) {
+            const keyRC = r + ',' + c;
+            const lm = landmarkByCoord[keyRC];
+            if (lm) {
+              const lmeta = LANDMARK_META[lm.kind] || { short: 'LM', color: '#fbbf24' };
+              const cxT = x + cell / 2;
+              const cyT = y + cell / 2;
+              const dR = Math.max(6, cell * 0.34);
+              ctx.save();
+              ctx.beginPath();
+              ctx.moveTo(cxT, cyT - dR);
+              ctx.lineTo(cxT + dR, cyT);
+              ctx.lineTo(cxT, cyT + dR);
+              ctx.lineTo(cxT - dR, cyT);
+              ctx.closePath();
+              ctx.fillStyle = 'rgba(8, 10, 15, 0.90)';
+              ctx.fill();
+              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = lmeta.color;
+              ctx.stroke();
+              ctx.fillStyle = lmeta.color;
+              ctx.font = '700 8px ui-monospace, monospace';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(lmeta.short, cxT, cyT);
+              ctx.restore();
+            }
+          }
+        }
+      }
+
+      // Compute anchor point per member (tile closest to average centroid so badge sits ON owned land)
+      const anchors = {};
+      for (const [idStr, s] of Object.entries(sums)) {
+        const cx = s.sx / s.n;
+        const cy = s.sy / s.n;
+        let best = s.tiles[0], bestD = Infinity;
+        for (const t of s.tiles) {
+          const d = (t.x - cx) ** 2 + (t.y - cy) ** 2;
+          if (d < bestD) { bestD = d; best = t; }
+        }
+        anchors[idStr] = best;
+      }
+
+      // Helper to draw curved interaction arrow between two anchors
+      function drawArc(fromId, toId, color, opts = {}) {
+        const a = anchors[String(fromId)];
+        const b = anchors[String(toId)];
+        if (!a || !b) return;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const curve = (opts.curve ?? 26) * (fromId < toId ? 1 : -1);
+        const mx = (a.x + b.x) / 2 - (dy / dist) * curve;
+        const my = (a.y + b.y) / 2 + (dx / dist) * curve;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = opts.width || 2.2;
+        if (opts.dash) ctx.setLineDash(opts.dash);
+        ctx.globalAlpha = opts.alpha ?? 0.92;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+
+        // Arrowhead near target
+        if (opts.arrow !== false) {
+          const t = 0.82;
+          const px = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * mx + t * t * b.x;
+          const py = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * my + t * t * b.y;
+          const tx = 2 * (1 - t) * (mx - a.x) + 2 * t * (b.x - mx);
+          const ty = 2 * (1 - t) * (my - a.y) + 2 * t * (b.y - my);
+          const ang = Math.atan2(ty, tx);
+          const sz = opts.headSize || 8;
+          ctx.setLineDash([]);
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(px + Math.cos(ang) * sz * 0.6, py + Math.sin(ang) * sz * 0.6);
+          ctx.lineTo(px - Math.cos(ang - 0.5) * sz, py - Math.sin(ang - 0.5) * sz);
+          ctx.lineTo(px - Math.cos(ang + 0.5) * sz, py - Math.sin(ang + 0.5) * sz);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Optional midpoint pill label
+        if (opts.label) {
+          const lx = 0.25 * a.x + 0.5 * mx + 0.25 * b.x;
+          const ly = 0.25 * a.y + 0.5 * my + 0.25 * b.y;
+          ctx.font = '700 10px ui-monospace, monospace';
+          const tw = ctx.measureText(opts.label).width + 8;
+          ctx.fillStyle = 'rgba(8, 10, 15, 0.88)';
+          ctx.fillRect(lx - tw / 2, ly - 8, tw, 15);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([]);
+          ctx.strokeRect(lx - tw / 2, ly - 8, tw, 15);
+          ctx.fillStyle = color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(opts.label, lx, ly);
+        }
+        ctx.restore();
+      }
+
+      // Layer 1: Standing Bilateral Alliances
+      if (state.layers.allies) {
+        const drawn = new Set();
+        for (const m of displayMembers) {
+          for (const allyId of (m.allies || [])) {
+            const key = [Math.min(m.id, allyId), Math.max(m.id, allyId)].join('-');
+            if (drawn.has(key)) continue;
+            drawn.add(key);
+            drawArc(m.id, allyId, 'rgba(52, 211, 153, 0.36)', { curve: 10, width: 2.5, arrow: false, alpha: 0.55 });
+          }
+        }
+      }
+
+      // Layer 2: Messages (cyan dotted arcs)
+      if (state.layers.message) {
+        const seenMsg = new Set();
+        for (const ev of roundEvents) {
+          if (ev.type === 'message') {
+            const key = ev.from_id + '->' + ev.to_id;
+            if (seenMsg.has(key)) continue;
+            seenMsg.add(key);
+            drawArc(ev.from_id, ev.to_id, '#38bdf8', { curve: 38, width: 1.5, dash: [4, 4], headSize: 6, alpha: 0.72 });
+          }
+        }
+      }
+
+      // Layer 3: Offers & Land Transfers
+      if (state.layers.offer) {
+        for (const ev of roundEvents) {
+          if (ev.type === 'offer') {
+            const lbl = ev.reciprocal ? `+${ev.amount.toFixed(0)}★` : `+${ev.amount.toFixed(0)}`;
+            drawArc(ev.actor_id, ev.target_id, '#34d399', { curve: 22, width: ev.reciprocal ? 2.8 : 2.0, label: lbl });
+          } else if (ev.type === 'offer_land') {
+            drawArc(ev.actor_id, ev.target_id, '#fbbf24', { curve: 28, width: 2.2, dash: [6, 3], label: 'LAND' });
+          }
+        }
+      }
+
+      // Layer 4: Attacks (bold crimson arrows)
+      if (state.layers.attack) {
+        for (const ev of roundEvents) {
+          if (ev.type === 'attack') {
+            drawArc(ev.actor_id, ev.target_id, '#f87171', {
+              curve: 16, width: 3.0, label: `⚔-${ev.damage.toFixed(0)}`, headSize: 9,
+            });
+          }
+        }
+      }
+
+      // Draw Capital Badges at each member's anchor
+      for (const m of displayMembers) {
+        const pos = anchors[String(m.id)];
+        if (!pos) continue;
+        const col = memberColor(m.id);
+        const vitFrac = Math.max(0, Math.min(1, (m.vitality || 0) / 100));
+        const r = Math.max(12, Math.min(16, cell * 0.45));
+
+        ctx.save();
+        // Dark medallion
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#090c13';
+        ctx.fill();
+        ctx.lineWidth = (selId === m.id) ? 3 : 2;
+        ctx.strokeStyle = col;
+        ctx.stroke();
+
+        // Vitality arc ring
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r + 2.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * vitFrac);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = vitFrac > 0.5 ? '#34d399' : (vitFrac > 0.25 ? '#fbbf24' : '#f87171');
+        ctx.stroke();
+
+        // Short citizen name tag
+        const lbl = memberLabel(m.id);
+        const abbr = lbl.slice(0, 3).toUpperCase();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 9px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(abbr, pos.x, pos.y);
+        ctx.restore();
+      }
+    }
+
+    // Map hover & click interactions
+    (function setupMapEvents() {
+      const canvas = document.getElementById('map-canvas');
+      const tip = document.getElementById('map-tooltip');
+
+      function tileAt(e) {
+        const g = state.mapGeom;
+        if (!g) return null;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const c = Math.floor((x - g.pad) / g.cell);
+        const r = Math.floor((y - g.pad) / g.cell);
+        if (r < 0 || r >= g.rows || c < 0 || c >= g.cols) return null;
+        return { r, c, owner: g.grid[r][c] };
+      }
+
+      canvas.addEventListener('mousemove', e => {
+        const hit = tileAt(e);
+        if (!hit || !state.data) { tip.style.display = 'none'; return; }
+        const g = state.mapGeom;
+        const snapLand = (state.data.snapshot && state.data.snapshot.land) || {};
+        const tGrid = snapLand.terrain_grid || [];
+        const tCode = (tGrid[hit.r] && tGrid[hit.r][hit.c]) || 'P';
+        const tMeta = TERRAIN_INFO[tCode] || TERRAIN_INFO.P;
+        const lm = (snapLand.landmarks || []).find(x => x.coord && x.coord[0] === hit.r && x.coord[1] === hit.c);
+        const roundTag = g && g.isHistorical ? ` · R${g.roundId}` : '';
+        let html = `<div class="mono" style="color:var(--text-dim);margin-bottom:3px">Tile (${hit.r}, ${hit.c}) · ${tMeta.name} ${tMeta.mult.toFixed(2)}x${roundTag}</div>`;
+        if (lm) {
+          const lmeta = LANDMARK_META[lm.kind] || { icon: '🏛️', color: '#fbbf24' };
+          html += `<div style="margin-bottom:4px;color:${lmeta.color};font-weight:700">${lmeta.icon} ${esc(lm.name)}</div>`;
+          html += `<div style="font-size:10px;color:var(--bright);margin-bottom:4px">${esc(lm.bonus || '')}</div>`;
+        }
+        if (hit.owner < 0) {
+          html += `<div style="color:var(--text-dim)">Unclaimed wilderness</div>`;
+        } else {
+          const m = ((g && g.members) || state.data.snapshot.members || []).find(x => x.id === hit.owner);
+          const col = memberColor(hit.owner);
+          const stanceTag = (m && m.stance) ? ` <span class="stance-pill stance-${esc(m.stance)}">${esc(m.stance)}</span>` : '';
+          html += `<div style="font-weight:700;color:${col}">${esc(memberLabel(hit.owner))} (#${hit.owner})${stanceTag}</div>`;
+          if (m) {
+            html += `<div class="mono" style="margin-top:3px">Vit ${m.vitality.toFixed(1)} · Cargo ${m.cargo.toFixed(1)}/45</div>`;
+            html += `<div class="mono">Land ${m.land_num} · Net ${m.net_income >= 0 ? '+' : ''}${m.net_income.toFixed(1)}/r · Age ${m.age}</div>`;
+            if (m.power_score) {
+              html += `<div class="mono" style="color:var(--land)">Power ${Number(m.power_score).toFixed(1)} (${Number(m.power_share_pct || 0).toFixed(0)}%)</div>`;
+            }
+            if (m.allies && m.allies.length) {
+              html += `<div style="margin-top:3px;color:var(--trade)">Allies: ${m.allies.map(a => esc(memberLabel(a))).join(', ')}</div>`;
+            }
+            if (m.borders && m.borders.length) {
+              html += `<div style="margin-top:2px;color:var(--text)">Borders: ${m.borders.map(b => esc(memberLabel(b))).join(', ')}</div>`;
+            }
+          }
+        }
+        tip.innerHTML = html;
+        tip.style.display = 'block';
+        tip.style.left = Math.min(window.innerWidth - 280, e.clientX + 14) + 'px';
+        tip.style.top = Math.min(window.innerHeight - 170, e.clientY + 14) + 'px';
+      });
+
+      canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      canvas.addEventListener('click', e => {
+        const hit = tileAt(e);
+        if (hit && hit.owner >= 0) selectMember(hit.owner);
+        else if (state.selectedMemberId !== null) selectMember(state.selectedMemberId);
+      });
+    })();
+
+    // ──────────────────────────────────────────────
+    // 2. Relationship & Alliance Network Graph + Dynasty Tree (SVG)
+    // ──────────────────────────────────────────────
+    function renderDynastyTree(svg) {
+      const dir = (state.data && state.data.member_directory) || {};
+      const people = Object.values(dir).sort((a, b) => (a.generation || 0) - (b.generation || 0) || a.id - b.id);
+      if (!people.length) {
+        svg.innerHTML = '<text x="170" y="125" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="11">No lineage records yet</text>';
+        return;
+      }
+      const byGen = {};
+      let maxGen = 0;
+      for (const p of people) {
+        const g = Number(p.generation || 0);
+        if (g > maxGen) maxGen = g;
+        (byGen[g] = byGen[g] || []).push(p);
+      }
+      const W = 340, H = 250;
+      const gens = Object.keys(byGen).map(Number).sort((a, b) => a - b);
+      const pos = {};
+      gens.forEach((g, gi) => {
+        const list = byGen[g];
+        const y = gens.length === 1 ? H / 2 : 42 + (gi / Math.max(1, gens.length - 1)) * (H - 88);
+        list.forEach((p, idx) => {
+          const x = ((idx + 1) / (list.length + 1)) * (W - 36) + 18;
+          pos[p.id] = { x, y };
+        });
+      });
+
+      const parts = [];
+      // Generation labels on left margin
+      gens.forEach((g, gi) => {
+        const y = gens.length === 1 ? H / 2 : 42 + (gi / Math.max(1, gens.length - 1)) * (H - 88);
+        parts.push(`<text x="8" y="${(y + 3).toFixed(1)}" fill="#64748b" font-family="monospace" font-size="8.5">G${g}</text>`);
+      });
+
+      // Parent -> child curves
+      for (const p of people) {
+        const childPos = pos[p.id];
+        if (!childPos) continue;
+        for (const pid of (p.parent_ids || [])) {
+          const parPos = pos[pid];
+          if (!parPos) continue;
+          const midY = (parPos.y + childPos.y) / 2;
+          parts.push(`<path d="M ${parPos.x.toFixed(1)} ${(parPos.y + 13).toFixed(1)} C ${parPos.x.toFixed(1)} ${midY.toFixed(1)}, ${childPos.x.toFixed(1)} ${midY.toFixed(1)}, ${childPos.x.toFixed(1)} ${(childPos.y - 13).toFixed(1)}" fill="none" stroke="${memberColor(pid)}" stroke-opacity="0.55" stroke-width="1.6" />`);
+        }
+      }
+
+      // Nodes
+      for (const p of people) {
+        const pt = pos[p.id];
+        const col = memberColor(p.id);
+        const isSel = state.selectedMemberId === p.id;
+        const opacity = p.alive ? 1.0 : 0.42;
+        parts.push(`<g style="cursor:pointer" opacity="${opacity}" onclick="selectMember(${p.id})">`);
+        parts.push(`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="13.5" fill="#0d121c" stroke="${col}" stroke-width="${isSel ? 3 : 2}" ${p.alive ? '' : 'stroke-dasharray="3 2"'} />`);
+        parts.push(`<text x="${pt.x.toFixed(1)}" y="${(pt.y + 3).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="8.5" font-weight="700">${esc(memberLabel(p.id).slice(0, 4))}</text>`);
+        parts.push(`</g>`);
+      }
+
+      parts.push(`<text x="10" y="242" fill="#f472b6" font-family="monospace" font-size="9">Generations: 0..${maxGen} · Dashed = Fallen · Click node to inspect</text>`);
+      svg.innerHTML = parts.join('');
+    }
+
+    function renderNetwork() {
+      const svg = document.getElementById('network-svg');
+      if (state.graphTab === 'dynasty') {
+        renderDynastyTree(svg);
+        return;
+      }
+      const members = (state.data && state.data.snapshot && state.data.snapshot.members) || [];
+      if (!members.length) {
+        svg.innerHTML = '<text x="170" y="125" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="11">No living citizens</text>';
+        return;
+      }
+      const W = 340, H = 250, cx = W / 2, cy = H / 2, rad = 82;
+      const pos = {};
+      members.forEach((m, i) => {
+        const a = -Math.PI / 2 + (i / members.length) * Math.PI * 2;
+        pos[m.id] = { x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad };
+      });
+
+      let parts = [];
+
+      // Collect pairwise trade, attack & hostile border links
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const a = members[i], b = members[j];
+          const pa = pos[a.id], pb = pos[b.id];
+          const memA = a.interaction_memory || {};
+          const memB = b.interaction_memory || {};
+          const tradeAB = (memA.benefit_given?.[String(b.id)] || 0) + (memB.benefit_given?.[String(a.id)] || 0);
+          const fightAB = (memA.attack_made?.[String(b.id)] || 0) + (memB.attack_made?.[String(a.id)] || 0);
+          const isAlly = (a.allies || []).includes(b.id);
+          const isBorder = (a.borders || []).includes(b.id);
+
+          if (isBorder && !isAlly && fightAB <= 0.5) {
+            parts.push(`<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="rgba(251,191,36,0.28)" stroke-width="1.2" stroke-dasharray="2 4" />`);
+          }
+          if (tradeAB > 0.5) {
+            const w = Math.min(5, 1.2 + Math.log1p(tradeAB) * 0.8);
+            const stroke = isAlly ? '#34d399' : 'rgba(52,211,153,0.45)';
+            const dash = isAlly ? '' : 'stroke-dasharray="4 3"';
+            parts.push(`<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${stroke}" stroke-width="${w.toFixed(1)}" ${dash} />`);
+          }
+          if (fightAB > 0.5) {
+            const w = Math.min(4.5, 1.3 + Math.log1p(fightAB) * 0.7);
+            const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2 - 12;
+            parts.push(`<path d="M ${pa.x.toFixed(1)} ${pa.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${pb.x.toFixed(1)} ${pb.y.toFixed(1)}" fill="none" stroke="#f87171" stroke-width="${w.toFixed(1)}" stroke-dasharray="5 3" />`);
+          }
+        }
+      }
+
+      // Draw nodes
+      for (const m of members) {
+        const p = pos[m.id];
+        const col = memberColor(m.id);
+        const r = Math.max(15, Math.min(23, 13 + Math.sqrt(m.land_num || 1) * 2.8));
+        const isSel = state.selectedMemberId === m.id;
+        parts.push(`<g style="cursor:pointer" onclick="selectMember(${m.id})">`);
+        parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="#0d121c" stroke="${col}" stroke-width="${isSel ? 3.5 : 2.2}" />`);
+        parts.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + 3).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="9" font-weight="700">${esc(memberLabel(m.id).slice(0, 4))}</text>`);
+        parts.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + r + 12).toFixed(1)}" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">${m.vitality.toFixed(0)}♥ ${m.land_num}L</text>`);
+        parts.push(`</g>`);
+      }
+
+      // Legend inside SVG bottom
+      parts.push(`<text x="10" y="242" fill="#34d399" font-family="monospace" font-size="9">━ Ally  ┄ Trade</text>`);
+      parts.push(`<text x="118" y="242" fill="#f87171" font-family="monospace" font-size="9">┄ Raid</text>`);
+      parts.push(`<text x="174" y="242" fill="#fbbf24" font-family="monospace" font-size="9">┈ Hostile Border</text>`);
+      svg.innerHTML = parts.join('');
+    }
+
+    // ──────────────────────────────────────────────
+    // 3. Economy & Survival Time-Series Chart (SVG)
+    // ──────────────────────────────────────────────
+    function renderCharts() {
+      const svg = document.getElementById('chart-svg');
+      const hist = (state.data && state.data.metrics_history) || [];
+      if (hist.length < 1) {
+        svg.innerHTML = '<text x="210" y="125" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="11">Waiting for settled rounds…</text>';
+        return;
+      }
+
+      const W = 420, H = 250, ml = 34, mr = 14, mt = 22, mb = 28;
+      const pw = W - ml - mr, ph = H - mt - mb;
+      const n = hist.length;
+      const xAt = i => ml + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
+
+      let parts = [];
+
+      // Horizontal grid lines (0, 25, 50, 75, 100 vitality)
+      for (const v of [0, 25, 50, 75, 100]) {
+        const y = mt + ph - (v / 100) * ph;
+        parts.push(`<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" stroke="#1b2436" stroke-width="1"/>`);
+        parts.push(`<text x="${ml - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9">${v}</text>`);
+      }
+
+      // Shade Winter rounds
+      const bw = n > 1 ? pw / (n - 1) : 16;
+      hist.forEach((h, i) => {
+        if (seasonForRound(h.round_id).name === 'Winter') {
+          const x = Math.max(ml, xAt(i) - bw / 2);
+          const w = Math.min(W - mr - x, bw);
+          parts.push(`<rect x="${x.toFixed(1)}" y="${mt}" width="${Math.max(2, w).toFixed(1)}" height="${ph}" fill="rgba(96,165,250,0.11)" />`);
+        }
+      });
+
+      // Trade volume bars (scaled to bottom 45% of chart)
+      const maxTrade = Math.max(20, ...hist.map(h => h.trade_volume || 0));
+      hist.forEach((h, i) => {
+        const tv = h.trade_volume || 0;
+        if (tv > 0) {
+          const bh = (tv / maxTrade) * (ph * 0.42);
+          const barW = Math.max(3, Math.min(10, bw * 0.5));
+          parts.push(`<rect x="${(xAt(i) - barW / 2).toFixed(1)}" y="${(mt + ph - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="rgba(52,211,153,0.30)" rx="1" />`);
+        }
+        const cf = h.conflict_count || 0;
+        if (cf > 0) {
+          const ch = Math.min(ph * 0.4, cf * 18);
+          const barW = Math.max(3, Math.min(8, bw * 0.35));
+          parts.push(`<rect x="${(xAt(i) - barW / 2).toFixed(1)}" y="${(mt + ph - ch).toFixed(1)}" width="${barW.toFixed(1)}" height="${ch.toFixed(1)}" fill="rgba(248,113,113,0.75)" rx="1" />`);
+        }
+      });
+
+      // Avg vitality line
+      const vitPts = hist.map((h, i) => {
+        const avgV = h.population > 0 ? Math.min(100, h.total_vitality / h.population) : 0;
+        return `${xAt(i).toFixed(1)},${(mt + ph - (avgV / 100) * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#34d399" stroke-width="2.2" points="${vitPts}" />`);
+
+      // Population line (scaled against initial/max population)
+      const maxPop = Math.max(5, ...hist.map(h => h.population || 0));
+      const popPts = hist.map((h, i) => {
+        const frac = (h.population || 0) / maxPop;
+        return `${xAt(i).toFixed(1)},${(mt + ph - frac * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 3" points="${popPts}" />`);
+
+      // Gini line (scaled 0..0.5 -> 0..100%)
+      const giniPts = hist.map((h, i) => {
+        const frac = Math.min(1, (h.gini_coefficient || 0) / 0.5);
+        return `${xAt(i).toFixed(1)},${(mt + ph - frac * ph).toFixed(1)}`;
+      }).join(' ');
+      parts.push(`<polyline fill="none" stroke="#fbbf24" stroke-width="1.5" opacity="0.85" points="${giniPts}" />`);
+
+      // X-axis round labels
+      const firstR = hist[0].round_id, lastR = hist[n - 1].round_id;
+      parts.push(`<text x="${ml}" y="${H - 8}" fill="#64748b" font-family="monospace" font-size="9">R${firstR}</text>`);
+      if (n > 2) {
+        const mid = hist[Math.floor(n / 2)];
+        parts.push(`<text x="${(ml + pw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="9">R${mid.round_id}</text>`);
+      }
+      parts.push(`<text x="${W - mr}" y="${H - 8}" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9">R${lastR}</text>`);
+
+      // Top legend
+      parts.push(`<text x="${ml}" y="13" fill="#34d399" font-family="monospace" font-size="9">━ Avg Vit</text>`);
+      parts.push(`<text x="${ml + 68}" y="13" fill="#38bdf8" font-family="monospace" font-size="9">┄ Pop</text>`);
+      parts.push(`<text x="${ml + 114}" y="13" fill="#fbbf24" font-family="monospace" font-size="9">━ Gini</text>`);
+      parts.push(`<text x="${ml + 162}" y="13" fill="#34d399" opacity="0.7" font-family="monospace" font-size="9">▮ Trade</text>`);
+      parts.push(`<text x="${ml + 216}" y="13" fill="#f87171" font-family="monospace" font-size="9">▮ Conflict</text>`);
+
+      svg.innerHTML = parts.join('');
+    }
+
+    // ──────────────────────────────────────────────
+    // 4. Play-by-Play Live Chronicle
+    // ──────────────────────────────────────────────
+    function matchesChronicleFilter(ev) {
+      const f = state.chronicleFilter;
+      if (f === 'all') return true;
+      if (f === 'key') {
+        return ['attack', 'offer', 'offer_land', 'expand', 'landmark_claimed', 'birth', 'death', 'mechanism_proposed', 'mechanism_approved', 'mechanism_rejected', 'mechanism_blocked'].includes(ev.type);
+      }
+      if (f === 'law') return ev.type.startsWith('mechanism_');
+      if (f === 'land') return ev.type === 'expand' || ev.type === 'offer_land' || ev.type === 'landmark_claimed';
+      if (f === 'attack') return ev.type === 'attack' || ev.type === 'death';
+      return ev.type === f;
+    }
+
+    function formatEventRow(ev) {
+      if (ev.type === 'attack') {
+        const defs = [];
+        if (ev.ally_defense) defs.push(`${ev.ally_defense} ally`);
+        if (ev.citadel_defense) defs.push('Citadel');
+        const defNote = defs.length ? `, ${defs.join('+')} def` : '';
+        const betrayTag = ev.betrayal ? ' <strong style="color:#fbbf24">[BETRAYAL!]</strong>' : '';
+        const capNote = ev.captured_landmark
+          ? ` <strong style="color:#fde68a">🏰 SEIZED ${esc(ev.captured_landmark)}!</strong>`
+          : (ev.captured_tile ? ` <strong style="color:#fbbf24">🏴 seized (${ev.captured_tile[0]},${ev.captured_tile[1]})</strong>` : '');
+        const killNote = ev.killed ? ' <strong style="color:#fca5a5">FATAL!</strong>' : '';
+        return `<div class="ev-row"><span class="ev-tag attack">${ev.border_raid ? 'BORDER' : 'RAID'}</span><div>${badgeHtml(ev.actor_id)} raided ${badgeHtml(ev.target_id)}${betrayTag} &mdash; <span class="neg">-${ev.damage.toFixed(1)} vit</span>, looted <span class="mono">${ev.loot.toFixed(1)}</span> cargo <span style="color:var(--text-dim)">(recoil -${ev.recoil.toFixed(1)}${defNote})</span>${capNote}${killNote}</div></div>`;
+      }
+      if (ev.type === 'offer') {
+        const bonus = ev.reciprocal
+          ? ` <span class="pos">(+${ev.trade_dividend.toFixed(1)} reciprocal dividend!)</span>`
+          : ` <span style="color:var(--text-dim)">(+${(ev.aid_bonus || 0).toFixed(1)} aid)</span>`;
+        const verb = ev.reciprocal ? 'traded with' : 'offered aid to';
+        return `<div class="ev-row"><span class="ev-tag offer">${ev.reciprocal ? 'TRADE' : 'AID'}</span><div>${badgeHtml(ev.actor_id)} ${verb} ${badgeHtml(ev.target_id)} &mdash; <span class="mono">${ev.amount.toFixed(1)}</span> cargo${bonus}</div></div>`;
+      }
+      if (ev.type === 'offer_land') {
+        return `<div class="ev-row"><span class="ev-tag offer_land">LAND</span><div>${badgeHtml(ev.actor_id)} ceded tile <span class="mono">(${ev.coord[0]},${ev.coord[1]})</span> to ${badgeHtml(ev.target_id)}</div></div>`;
+      }
+      if (ev.type === 'expand') {
+        const lmBit = ev.landmark ? ` <strong style="color:#fde68a">+${esc(ev.landmark)}</strong>` : '';
+        return `<div class="ev-row"><span class="ev-tag expand">CLAIM</span><div>${badgeHtml(ev.actor_id)} claimed <span class="mono">(${ev.coord[0]},${ev.coord[1]})</span>${lmBit} <span style="color:var(--text-dim)">(now ${ev.new_land_num} tiles, cost ${ev.cost.toFixed(1)})</span></div></div>`;
+      }
+      if (ev.type === 'landmark_claimed') {
+        const lmeta = LANDMARK_META[ev.landmark_kind] || { icon: '🏛️' };
+        return `<div class="ev-row"><span class="ev-tag site">SITE</span><div>${badgeHtml(ev.actor_id)} claimed ${lmeta.icon} <strong>${esc(ev.landmark_name)}</strong> at <span class="mono">(${ev.coord[0]},${ev.coord[1]})</span>!</div></div>`;
+      }
+      if (ev.type === 'message') {
+        return `<div class="ev-row"><span class="ev-tag message">MSG</span><div>${badgeHtml(ev.from_id)} &rarr; ${badgeHtml(ev.to_id)}: <span style="color:#cbd5e1">&ldquo;${esc(ev.message)}&rdquo;</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_proposed') {
+        const err = ev.canary_error
+          ? ' <span class="neg">(canary error)</span>'
+          : (ev.conservation_violated ? ' <span class="neg">(mass conservation violation)</span>' : '');
+        return `<div class="ev-row"><span class="ev-tag law">BILL</span><div>${badgeHtml(ev.proposer_id)} proposed <em>${esc(ev.description)}</em>${err}</div></div>`;
+      }
+      if (ev.type === 'mechanism_approved') {
+        return `<div class="ev-row"><span class="ev-tag law">LAW ✓</span><div>Enacted <strong>${esc(ev.description)}</strong> <span style="color:var(--text-dim)">(${esc(ev.reason)})</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_rejected') {
+        return `<div class="ev-row"><span class="ev-tag law">VETO</span><div>Rejected <em>${esc(ev.description)}</em> <span style="color:var(--text-dim)">(${esc(ev.reason)})</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_blocked') {
+        return `<div class="ev-row"><span class="ev-tag attack">BLOCKED</span><div>Halted <em>${esc(ev.description || 'law')}</em> <span class="neg">(${esc(ev.reason || 'conservation violation')})</span></div></div>`;
+      }
+      if (ev.type === 'mechanism_effect') {
+        const summary = (ev.changes || []).map(c => {
+          const bits = [];
+          if (Math.abs(c.vitality_delta) > 0.01) bits.push(`${c.vitality_delta > 0 ? '+' : ''}${c.vitality_delta.toFixed(1)}♥`);
+          if (Math.abs(c.cargo_delta) > 0.01) bits.push(`${c.cargo_delta > 0 ? '+' : ''}${c.cargo_delta.toFixed(1)}📦`);
+          return `${esc(memberLabel(c.member_id))} ${bits.join(' ')}`;
+        }).join(', ');
+        return `<div class="ev-row"><span class="ev-tag law">RULE</span><div><em>${esc(ev.description)}</em>: <span class="mono" style="color:var(--law)">${summary}</span></div></div>`;
+      }
+      if (ev.type === 'birth') {
+        const pids = ev.parent_ids || [];
+        const pHtml = pids.map(p => badgeHtml(p)).join(' &amp; ');
+        return `<div class="ev-row"><span class="ev-tag birth">👶 BIRTH</span><div>${badgeHtml(ev.child_id)} <span class="ev-tag birth">Gen ${ev.generation || 1}</span> born to ${pHtml} <span style="color:var(--text-dim)">(${ev.land_num || 0} tiles, ${Number(ev.vitality || 50).toFixed(0)}♥)</span></div></div>`;
+      }
+      if (ev.type === 'death') {
+        const by = ev.killer_id !== undefined ? ` slain by ${badgeHtml(ev.killer_id)}` : ` (${esc(ev.cause || 'died')})`;
+        return `<div class="ev-row"><span class="ev-tag death">DEAD</span><div>${badgeHtml(ev.member_id)} perished${by}</div></div>`;
+      }
+      return '';
+    }
+
+    function renderChronicle() {
+      const box = document.getElementById('chronicle-list');
+      const chronicle = (state.data && state.data.chronicle) || [];
+      const key = state.chronicleFilter + ':' + chronicle.map(c => c.round_id + '_' + (c.events || []).length).join(',');
+      if (key === state.lastKeys.chronicle) return;
+      state.lastKeys.chronicle = key;
+
+      if (!chronicle.length) {
+        box.innerHTML = '<div class="empty-note">Waiting for the first round to settle…</div>';
+        return;
+      }
+      const prevScroll = box.scrollTop;
+      const html = chronicle.slice(-12).reverse().map(rc => {
+        const filtered = (rc.events || []).filter(matchesChronicleFilter);
+        if (!filtered.length) return '';
+        const s = seasonForRound(rc.round_id);
+        return `
+          <div class="round-group">
+            <div class="round-group-hdr">
+              <span>Round ${rc.round_id} · ${s.icon} ${s.name}</span>
+              <span>${filtered.length} event${filtered.length === 1 ? '' : 's'}</span>
+            </div>
+            ${filtered.map(formatEventRow).join('')}
+          </div>`;
+      }).filter(Boolean).join('');
+      box.innerHTML = html || '<div class="empty-note">No matching events for this filter yet.</div>';
+      box.scrollTop = prevScroll;
+    }
+
+    // ──────────────────────────────────────────────
+    // 5. Diplomatic Comms Feed
+    // ──────────────────────────────────────────────
+    function renderComms() {
+      const box = document.getElementById('comms-list');
+      const msgs = (state.data && state.data.messages) || [];
+      document.getElementById('comms-count').textContent = `${msgs.length} message${msgs.length === 1 ? '' : 's'}`;
+      const key = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].round_id + '_' + msgs[msgs.length - 1].message : '');
+      if (key === state.lastKeys.comms) return;
+      state.lastKeys.comms = key;
+
+      if (!msgs.length) {
+        box.innerHTML = '<div class="empty-note">No diplomatic messages exchanged yet.</div>';
+        return;
+      }
+      const prevScroll = box.scrollTop;
+      box.innerHTML = msgs.slice(-25).reverse().map(m => `
+        <div class="comm-item" style="border-left-color:${memberColor(m.from_id)}">
+          <div class="comm-meta">
+            <span>${badgeHtml(m.from_id)} <span style="color:var(--text-dim)">&rarr;</span> ${badgeHtml(m.to_id)}</span>
+            <span class="mono" style="font-size:10px;color:var(--text-dim)">R${m.round_id}</span>
+          </div>
+          <div class="comm-text">&ldquo;${esc(m.message)}&rdquo;</div>
+        </div>
+      `).join('');
+      box.scrollTop = prevScroll;
+    }
+
+    // ──────────────────────────────────────────────
+    // 6. Standing Laws & Governance
+    // ──────────────────────────────────────────────
+    function toggleLawDetails(id, el) {
+      if (el.open) state.openLawIds.add(id);
+      else state.openLawIds.delete(id);
+    }
+
+    function renderLaws() {
+      const box = document.getElementById('laws-list');
+      const mechs = (state.data && state.data.mechanisms) || [];
+      let list = mechs;
+      if (state.lawTab === 'active') list = mechs.filter(m => m.status === 'active');
+      else if (state.lawTab === 'voting') list = mechs.filter(m => ['submitted', 'canary_clean', 'canary_flagged', 'pending_vote'].includes(m.status));
+
+      const key = state.lawTab + ':' + list.map(m => `${m.mechanism_id}_${m.status}_${m.votes_yes}_${m.votes_no}`).join(',');
+      if (key === state.lastKeys.laws) return;
+      state.lastKeys.laws = key;
+
+      if (!list.length) {
+        box.innerHTML = `<div class="empty-note">No ${state.lawTab} laws yet.</div>`;
+        return;
+      }
+      const prevScroll = box.scrollTop;
+      box.innerHTML = list.slice().reverse().map(m => {
+        const st = m.status;
+        const stCls = st === 'active' ? 'active' : (st === 'rejected' ? 'rejected' : (st === 'superseded' ? 'superseded' : 'pending'));
+        const totalV = Math.max(1, m.vote_threshold || 1, (m.votes_yes || 0) + (m.votes_no || 0));
+        const yesW = Math.round(((m.votes_yes || 0) / totalV) * 100);
+        const noW = Math.round(((m.votes_no || 0) / totalV) * 100);
+        const cr = m.canary_report;
+        const cargoPct = cr && typeof cr.cargo_change_pct === 'number'
+          ? `, cargo ${(cr.cargo_change_pct >= 0 ? '+' : '') + cr.cargo_change_pct.toFixed(1)}%`
+          : '';
+        const canaryLine = cr
+          ? (cr.execution_error
+              ? `<span class="neg">Canary err</span>`
+              : (cr.conservation_violated
+                  ? `<span class="neg" title="${esc(cr.conservation_reason || '')}">Canary: mass violation</span>`
+                  : `Canary: vit ${(cr.vitality_change_pct >= 0 ? '+' : '') + cr.vitality_change_pct.toFixed(1)}%${cargoPct}, deaths ${(cr.agents_died || []).length}`))
+          : 'Canary pending';
+        const rejectReason = (st === 'rejected' && m.judge_reason)
+          ? `<div class="mono" style="font-size:10px;color:#fca5a5;margin-top:4px">${esc(m.judge_reason)}</div>`
+          : '';
+        const imp = m.impact || {};
+        const impactLine = (st === 'active' && imp.times_triggered > 0)
+          ? `<div class="mono" style="font-size:10px;color:var(--law)">Impact: fired ${imp.times_triggered}x · shifted ${Number(imp.total_cargo_shifted || 0).toFixed(1)}📦 ${Number(imp.total_vitality_shifted || 0).toFixed(1)}♥</div>`
+          : '';
+        const votesObj = m.votes || {};
+        const voterEntries = Object.entries(votesObj);
+        const votersHtml = voterEntries.length
+          ? `<div class="voter-dots">${voterEntries.map(([vid, v]) => `<span class="v-pill ${v ? 'yes' : 'no'}" onclick="selectMember(${Number(vid)})">${v ? '✓' : '✗'} ${esc(memberLabel(vid))}</span>`).join('')}</div>`
+          : '';
+        const isOpen = state.openLawIds.has(m.mechanism_id) ? 'open' : '';
+
+        return `
+          <div class="law-card status-${esc(st)}">
+            <div class="law-top">
+              <div class="law-title">${esc(m.description || 'Unnamed law')}</div>
+              <span class="law-status ${stCls}">${esc(st.replace('_', ' '))}</span>
+            </div>
+            <div class="mono" style="font-size:10px;color:var(--text);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+              <span>By ${badgeHtml(m.proposer_id)} (R${m.submitted_round})</span>
+              <span>YES ${m.votes_yes} / NO ${m.votes_no} (need ${m.vote_threshold}) · ${canaryLine}</span>
+            </div>${impactLine}${votersHtml}${rejectReason}
+            <div class="vote-bar">
+              <div class="vote-yes" style="width:${yesW}%"></div>
+              <div class="vote-no" style="width:${noW}%"></div>
+            </div>
+            <details ${isOpen} ontoggle="toggleLawDetails('${esc(m.mechanism_id)}', this)">
+              <summary>Inspect Python law code</summary>
+              <pre class="code-block">${esc(m.code)}</pre>
+            </details>
+          </div>`;
+      }).join('');
+      box.scrollTop = prevScroll;
+    }
+
+    // ──────────────────────────────────────────────
+    // 7. Citizen Roster & Agent Inspector
+    // ──────────────────────────────────────────────
+    function renderRoster() {
+      const tbody = document.getElementById('roster-body');
+      const snap = state.data && state.data.snapshot;
+      const dir = (state.data && state.data.member_directory) || {};
+      if (!snap) return;
+
+      const living = (snap.members || []).slice().sort((a, b) => (b.power_score || (b.vitality + b.cargo * 0.4)) - (a.power_score || (a.vitality + a.cargo * 0.4)));
+      const shape = snap.land?.shape || [12, 12];
+      const totalTiles = Math.max(1, shape[0] * shape[1]);
+
+      const rows = living.map(m => {
+        const col = memberColor(m.id);
+        const vit = m.vitality || 0;
+        const vitCol = vit > 60 ? 'var(--trade)' : (vit > 30 ? 'var(--land)' : 'var(--attack)');
+        const cargo = m.cargo || 0;
+        const cap = 45;
+        const cargoPct = Math.min(100, (cargo / 80) * 100);
+        const capPct = Math.min(95, (cap / 80) * 100);
+        const net = m.net_income ?? ((m.overall_productivity || 0) - (m.consumption || 0));
+        const acts = m.last_round_actions || {};
+        const actTags = [];
+        if (acts.expand) actTags.push(`<span class="ev-tag expand">🗺×${acts.expand}</span>`);
+        if (acts.offer) actTags.push(`<span class="ev-tag offer">🤝×${acts.offer}</span>`);
+        if (acts.offer_land) actTags.push(`<span class="ev-tag offer_land">🏞×${acts.offer_land}</span>`);
+        if (acts.attack) actTags.push(`<span class="ev-tag attack">⚔×${acts.attack}</span>`);
+        const allyHtml = (m.allies && m.allies.length)
+          ? m.allies.map(a => `<span class="ev-tag offer" style="margin-right:3px">${esc(memberLabel(a))}</span>`).join('')
+          : '<span style="color:var(--text-dim)">none</span>';
+        const siteIcons = (m.landmarks || []).map(lm => {
+          const lmMeta = LANDMARK_META[lm.kind] || { icon: '🏛️' };
+          return `<span title="${esc(lm.name || lm.kind)}">${lmMeta.icon}</span>`;
+        });
+        const sitesHtml = siteIcons.length ? siteIcons.join(' ') : '<span style="color:var(--text-dim)">—</span>';
+        const stanceHtml = m.stance
+          ? `<span class="stance-pill stance-${esc(m.stance)}">${esc(m.stance)}</span>`
+          : '<span style="color:var(--text-dim)">—</span>';
+        const pScore = m.power_score !== undefined ? Number(m.power_score).toFixed(0) : '—';
+        const pShare = m.power_share_pct !== undefined ? ` <span style="color:var(--text-dim);font-size:10px">(${Number(m.power_share_pct).toFixed(0)}%)</span>` : '';
+        const displayName = m.name || memberLabel(m.id);
+        const genTag = (m.generation || 0) > 0
+          ? `<span class="ev-tag birth" style="margin-left:4px">G${m.generation}</span>`
+          : '';
+        const isSel = state.selectedMemberId === m.id;
+        return `
+          <tr class="${isSel ? 'selected' : ''}" onclick="selectMember(${m.id})">
+            <td>
+              <span class="agent-dot" style="background:${col};margin-right:6px"></span>
+              <strong style="color:var(--white)">${esc(displayName)}</strong>${genTag}
+              <span class="mono" style="font-size:10px;color:var(--text-dim)"> #${m.id}</span>
+            </td>
+            <td>${stanceHtml}</td>
+            <td class="num"><strong style="color:var(--white)">${pScore}</strong>${pShare}</td>
+            <td>
+              <div class="mini-bar">
+                <div class="mini-track"><div class="mini-fill" style="width:${Math.min(100, vit)}%;background:${vitCol}"></div></div>
+                <span class="mono" style="width:36px;text-align:right;color:var(--white)">${vit.toFixed(0)}</span>
+              </div>
+            </td>
+            <td>
+              <div class="mini-bar">
+                <div class="mini-track">
+                  <div class="mini-fill" style="width:${cargoPct}%;background:${cargo > cap ? 'var(--land)' : 'var(--msg)'}"></div>
+                  <span class="spoil-tick" style="left:${capPct.toFixed(1)}%" title="Safe granary cap (${cap.toFixed(0)})"></span>
+                </div>
+                <span class="mono" style="width:46px;text-align:right;color:var(--white)">${cargo.toFixed(0)}<span style="color:var(--text-dim);font-size:9px">/${cap.toFixed(0)}</span></span>
+              </div>
+            </td>
+            <td class="num">${m.land_num} <span style="color:var(--text-dim);font-size:10px">(${((m.land_num / totalTiles) * 100).toFixed(0)}%)</span></td>
+            <td>${sitesHtml}</td>
+            <td class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}${net.toFixed(1)}</td>
+            <td class="num">${m.age}</td>
+            <td>${allyHtml}</td>
+            <td>${actTags.join(' ') || '<span style="color:var(--text-dim)">idle</span>'}</td>
+          </tr>`;
+      });
+
+      // Add fallen citizens muted at bottom
+      const dead = Object.values(dir).filter(x => !x.alive).sort((a, b) => a.id - b.id);
+      for (const d of dead) {
+        const dName = d.name || memberLabel(d.id);
+        const dGenTag = (d.generation || 0) > 0
+          ? `<span class="ev-tag birth" style="margin-left:4px">G${d.generation}</span>`
+          : '';
+        const isSel = state.selectedMemberId === d.id;
+        rows.push(`
+          <tr class="dead${isSel ? ' selected' : ''}" onclick="selectMember(${d.id})">
+            <td>
+              <span class="agent-dot" style="background:${memberColor(d.id)};margin-right:6px"></span>
+              <strong style="color:var(--white)">${esc(dName)}</strong>${dGenTag}
+              <span class="mono" style="font-size:10px;color:var(--text-dim)"> #${d.id}</span>
+            </td>
+            <td colspan="10" class="mono" style="color:var(--attack)">💀 Fallen</td>
+          </tr>`);
+      }
+
+      tbody.innerHTML = rows.join('') || '<tr><td colspan="11" class="empty-note">No citizens</td></tr>';
+    }
+
+    function renderInspector() {
+      const box = document.getElementById('agent-inspector');
+      if (state.selectedMemberId === null || !state.data) {
+        box.classList.remove('open');
+        return;
+      }
+      const id = state.selectedMemberId;
+      const dirInfo = state.data.member_directory?.[String(id)];
+      const live = (state.data.snapshot.members || []).find(m => m.id === id);
+      const lastAct = state.data.last_actions?.[String(id)];
+      const msgs = (state.data.messages || []).filter(m => m.from_id === id || m.to_id === id).slice(-6).reverse();
+
+      const im = live?.interaction_memory || {};
+      const fmtMap = (obj) => {
+        const entries = Object.entries(obj || {}).filter(([, v]) => v > 0.1);
+        if (!entries.length) return '<span style="color:var(--text-dim)">none</span>';
+        return entries.map(([k, v]) => `${esc(memberLabel(k))}: ${Number(v).toFixed(1)}`).join(', ');
+      };
+      const pids = dirInfo?.parent_ids || live?.parent_ids || [];
+      const cids = dirInfo?.children_ids || live?.children_ids || [];
+      const gen = dirInfo?.generation ?? live?.generation ?? 0;
+      const parentsHtml = pids.length ? pids.map(p => badgeHtml(p)).join(' &amp; ') : '<span style="color:var(--text-dim)">Founder (Gen 0)</span>';
+      const childrenHtml = cids.length ? cids.map(c => badgeHtml(c)).join(', ') : '<span style="color:var(--text-dim)">none yet</span>';
+      const noteMatch = (lastAct?.code || '').match(/^\s*#\s*NOTE\s*:\s*(.+)$/im);
+      const stanceVal = lastAct?.stance || live?.stance || '';
+      const stanceBadge = stanceVal ? ` <span class="stance-pill stance-${esc(stanceVal)}">${esc(stanceVal)}</span>` : '';
+      const noteHtml = noteMatch
+        ? `<div style="margin-bottom:8px;padding:6px 9px;background:rgba(167,139,250,0.10);border-left:3px solid var(--law);border-radius:4px;font-size:11px;color:var(--white)"><span class="mono" style="color:var(--law);font-weight:700">JOURNAL:</span> ${esc(noteMatch[1].trim())}</div>`
+        : '';
+
+      const bordersHtml = (live?.borders && live.borders.length)
+        ? live.borders.map(b => badgeHtml(b)).join(', ')
+        : '<span style="color:var(--text-dim)">none</span>';
+      const lmsHtml = (live?.landmarks && live.landmarks.length)
+        ? live.landmarks.map(lm => `${(LANDMARK_META[lm.kind]?.icon || '🏛️')} ${esc(lm.name || lm.kind)}`).join(', ')
+        : '<span style="color:var(--text-dim)">none</span>';
+
+      const actResults = lastAct?.results || [];
+      const resultsHtml = actResults.length
+        ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px">${actResults.map(r => r.applied
+            ? `<span class="ev-tag offer">✓ ${esc(r.action)}${r.kind ? ':' + esc(r.kind) : ''}</span>`
+            : `<span class="ev-tag attack" title="${esc(r.error || '')}">✗ ${esc(r.action)}: ${esc(r.error || 'failed')}</span>`).join('')}</div>`
+        : '';
+
+      const displayName = memberLabel(id);
+      const personaBadge = (dirInfo?.agent_name && dirInfo.agent_name !== displayName)
+        ? `<span class="mono" style="color:var(--text-dim)">[${esc(dirInfo.agent_name)}]</span> `
+        : '';
+      const descLine = (personaBadge || dirInfo?.agent_description)
+        ? `<div style="font-size:11px;color:var(--text);margin-top:3px">${personaBadge}${esc(dirInfo?.agent_description || '')}</div>`
+        : '';
+
+      box.classList.add('open');
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div>
+            <span class="agent-dot" style="background:${memberColor(id)};margin-right:6px"></span>
+            <strong style="color:var(--white);font-size:14px">${esc(displayName)}</strong>
+            ${gen > 0 ? `<span class="ev-tag birth" style="margin-left:5px">Gen ${gen}</span>` : ''}${stanceBadge}
+            <span class="mono" style="color:var(--text-dim);font-size:11px"> #${id}</span>
+            ${descLine}
+          </div>
+          <button onclick="selectMember(${id})">Close</button>
+        </div>
+        <div class="insp-grid">
+          <div>
+            <div class="mono" style="font-size:10px;color:var(--land);text-transform:uppercase;margin-bottom:6px">Territory &amp; Borders</div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:4px;margin-bottom:12px">
+              <div><span style="color:var(--text-dim)">Map Sites:</span> ${lmsHtml}</div>
+              <div><span style="color:var(--text-dim)">Shared Borders:</span> ${bordersHtml}</div>
+              ${live ? `<div><span style="color:var(--text-dim)">Economy:</span> <span class="mono">fert ${Number(live.avg_tile_fertility || 1).toFixed(2)}x · cap 45 · power ${Number(live.power_score || 0).toFixed(1)}</span></div>` : ''}
+            </div>
+            <div class="mono" style="font-size:10px;color:#f472b6;text-transform:uppercase;margin-bottom:6px">Family Lineage</div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:4px;margin-bottom:12px">
+              <div><span style="color:var(--text-dim)">Parents:</span> ${parentsHtml}</div>
+              <div><span style="color:var(--text-dim)">Children:</span> ${childrenHtml}</div>
+            </div>
+            <div class="mono" style="font-size:10px;color:var(--msg);text-transform:uppercase;margin-bottom:6px">Cumulative Interaction Memory</div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:4px">
+              <div><span class="pos">Offers given:</span> ${fmtMap(im.benefit_given)}</div>
+              <div><span class="pos">Offers received:</span> ${fmtMap(im.benefit_received)}</div>
+              <div><span class="neg">Attacks made:</span> ${fmtMap(im.attack_made)}</div>
+              <div><span class="neg">Attacks suffered:</span> ${fmtMap(im.attack_received)}</div>
+            </div>
+            <div class="mono" style="font-size:10px;color:var(--msg);text-transform:uppercase;margin:12px 0 6px">Recent Messages Involving ${esc(memberLabel(id))}</div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              ${msgs.length ? msgs.map(m => `<div style="font-size:11px"><span class="mono" style="color:var(--text-dim)">[R${m.round_id}]</span> ${esc(memberLabel(m.from_id))} &rarr; ${esc(memberLabel(m.to_id))}: <em style="color:var(--white)">&ldquo;${esc(m.message)}&rdquo;</em></div>`).join('') : '<div class="mono" style="font-size:11px;color:var(--text-dim)">No messages yet</div>'}
+            </div>
+          </div>
+          <div>
+            <div class="mono" style="font-size:10px;color:var(--law);text-transform:uppercase;margin-bottom:6px">
+              Latest Submitted Action Code ${lastAct ? `(Round ${lastAct.round_id})` : ''}
+            </div>
+            ${noteHtml}
+            ${resultsHtml}
+            ${lastAct?.error ? `<div class="mono neg" style="font-size:11px;margin-bottom:6px">Sandbox error: ${esc(lastAct.error)}</div>` : ''}
+            <pre class="code-block" style="max-height:220px;overflow-y:auto">${esc(lastAct ? lastAct.code : '# No action code submitted yet')}</pre>
+          </div>
+        </div>
+      `;
+    }
+
+    // ──────────────────────────────────────────────
+    // Smooth Countdown Ticker & Poll Loop
+    // ──────────────────────────────────────────────
+    function tickCountdown() {
+      const dl = state.deadlineSnapshot;
+      if (!dl || !state.data) return;
+      const elapsed = (Date.now() - state.lastFetchMs) / 1000;
+      const pace = dl.pace || 12;
+      const rem = dl.state === 'accepting' ? Math.max(0, dl.seconds_remaining - elapsed) : 0;
+      const pct = dl.state === 'accepting' ? Math.max(0, Math.min(100, ((pace - rem) / Math.max(1, pace)) * 100)) : 100;
+
+      document.getElementById('round-label').textContent = `Round ${state.data.world.round_id}`;
+      document.getElementById('round-progress').style.width = pct.toFixed(1) + '%';
+      document.getElementById('round-timer').textContent = state.data.world.paused
+        ? 'PAUSED'
+        : (dl.state === 'accepting' ? `${rem.toFixed(1)}s` : dl.state);
+    }
+
+    function computeRenderKey(d) {
+      const w = d.world || {};
+      const snap = d.snapshot || {};
+      const ch = d.chronicle || [];
+      const lastCh = ch.length ? ch[ch.length - 1] : null;
+      const msgs = d.messages || [];
+      const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+      const mechs = (d.mechanisms || []).map(
+        m => `${m.mechanism_id}:${m.status}:${m.votes_yes || 0}/${m.votes_no || 0}`
+      ).join(',');
+      const lastActs = Object.entries(d.last_actions || {})
+        .map(([k, v]) => `${k}:${v?.round_id || 0}:${v?.error ? 1 : 0}`)
+        .join(',');
+      const dirKeys = Object.keys(d.member_directory || {}).length;
+      const histLen = (d.metrics_history || []).length;
+      return [
+        w.world_id || '',
+        w.round_id || 0,
+        w.paused ? 1 : 0,
+        w.member_count || 0,
+        w.total_births || 0,
+        w.active_mechanisms_count || 0,
+        w.pending_proposals_count || 0,
+        snap.state_hash || '',
+        histLen,
+        ch.length,
+        lastCh ? `${lastCh.round_id}_${(lastCh.events || []).length}` : '',
+        msgs.length,
+        lastMsg ? `${lastMsg.round_id}_${lastMsg.message || ''}` : '',
+        mechs,
+        lastActs,
+        dirKeys,
+      ].join('|');
+    }
+
+    function renderAll(force = false) {
+      const d = state.data;
+      if (!d) return;
+      tickCountdown();
+      const renderKey = computeRenderKey(d);
+      if (!force && renderKey === state.lastRenderKey) {
+        return;
+      }
+      state.lastRenderKey = renderKey;
+      const w = d.world;
+      const m = d.metrics;
+      const dir = d.member_directory || {};
+      const totalEver = Object.keys(dir).length || w.member_count;
+      const fallen = Math.max(0, totalEver - w.member_count);
+
+      // Connection & Pause pill
+      const pill = document.getElementById('conn-pill');
+      const pillTxt = document.getElementById('conn-text');
+      if (w.paused) {
+        pill.className = 'pill paused'; pillTxt.textContent = 'paused';
+      } else {
+        pill.className = 'pill live'; pillTxt.textContent = 'live';
+      }
+      const canAdmin = Boolean(w.open_admin);
+      const pauseBtn = document.getElementById('btn-pause');
+      const resetBtn = document.getElementById('btn-reset');
+      pauseBtn.style.display = canAdmin ? '' : 'none';
+      resetBtn.style.display = canAdmin ? '' : 'none';
+      pauseBtn.textContent = w.paused ? 'Resume' : 'Pause';
+
+      // Season pill
+      const sInfo = seasonForRound(w.round_id || 1);
+      const sp = document.getElementById('season-pill');
+      sp.className = `season-pill season-${w.season || sInfo.name}`;
+      sp.textContent = `${sInfo.icon} ${w.season || sInfo.name} ${Number(w.season_multiplier || sInfo.mult).toFixed(2)}x`;
+
+      // KPIs
+      const maxPop = w.max_population || 10;
+      const births = w.total_births || 0;
+      const maxGen = w.max_generation || 0;
+      document.getElementById('k-pop').textContent = `${w.member_count} / ${maxPop}`;
+      const popBits = [];
+      if (births > 0) popBits.push(`${births} birth${births === 1 ? '' : 's'} (G${maxGen})`);
+      if (fallen > 0) popBits.push(`${fallen} fallen`);
+      document.getElementById('k-pop-sub').textContent = popBits.length ? popBits.join(' · ') : 'all thriving';
+      const avgVit = w.member_count > 0 ? (m.total_vitality / w.member_count) : 0;
+      document.getElementById('k-vit').textContent = avgVit.toFixed(1);
+      document.getElementById('k-vit-sub').textContent = `total ${Math.round(m.total_vitality)}`;
+
+      const cumTrade = (d.metrics_history || []).reduce((acc, r) => acc + (r.trade_volume || 0), 0);
+      const cumConf = (d.metrics_history || []).reduce((acc, r) => acc + (r.conflict_count || 0), 0);
+      document.getElementById('k-trade').textContent = m.trade_volume ?? 0;
+      document.getElementById('k-trade-sub').textContent = `${cumTrade} cumulative`;
+      document.getElementById('k-conf').textContent = m.conflict_count ?? 0;
+      document.getElementById('k-conf-sub').textContent = `${cumConf} cumulative`;
+      document.getElementById('k-gini').textContent = (m.gini_coefficient ?? 0).toFixed(3);
+      document.getElementById('k-laws').textContent = w.active_mechanisms_count ?? 0;
+      document.getElementById('k-laws-sub').textContent = `${w.pending_proposals_count ?? 0} pending vote`;
+
+      renderStrategicStrip();
+      renderMap();
+      renderNetwork();
+      renderCharts();
+      renderChronicle();
+      renderComms();
+      renderLaws();
+      renderRoster();
+      renderInspector();
+    }
+
+    async function refresh(force = false) {
+      if (state.refreshInFlight && !force) return;
+      state.refreshInFlight = true;
+      try {
+        const res = await fetch(BASE + '/v1/world/observer?history_limit=80&chronicle_limit=25');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.data = await res.json();
+        syncRoundCache(state.data);
+        state.deadlineSnapshot = state.data.deadline;
+        state.lastFetchMs = Date.now();
+        showError(null);
+        renderAll(force);
+      } catch (err) {
+        const pill = document.getElementById('conn-pill');
+        pill.className = 'pill offline';
+        document.getElementById('conn-text').textContent = 'offline';
+        showError('Could not reach Leviathan API: ' + err.message);
+      } finally {
+        state.refreshInFlight = false;
+      }
+    }
+
+    window.addEventListener('resize', () => { if (state.data) renderMap(); });
+    refresh();
+    setInterval(refresh, 2000);
+    setInterval(tickCountdown, 250);
+  </script>
+</body>
+</html>

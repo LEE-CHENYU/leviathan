@@ -291,38 +291,67 @@ def vote_on_mechanisms():
 
 PROPOSALS = [
     {
-        "description": "Establish minimum vitality floor: any member below 10 vitality receives 5 vitality from a collective emergency fund",
+        "description": "Emergency relief fund: tax surplus cargo (>25) from healthy members to heal struggling members below 30 vitality",
         "code": """\
 def propose_modification(execution_engine):
-    # Safety net: prevent starvation deaths from inactivity
-    floor = 10.0
-    gift = 5.0
-    total_members = len(execution_engine.current_members)
-    if total_members == 0:
+    # Mass-conserving safety net: convert surplus cargo into vitality 1:1
+    pool = 0.0
+    needy = []
+    for member in execution_engine.current_members:
+        if member.vitality < 30.0:
+            needy.append(member)
+        elif member.cargo > 25.0 and member.vitality > 50.0:
+            levy = min(member.cargo, min(4.0, (member.cargo - 25.0) * 0.15))
+            member.cargo -= levy
+            pool += levy
+    if pool > 0.0 and needy:
+        share = pool / len(needy)
+        for member in needy:
+            member.vitality = min(100.0, member.vitality + share)
+""",
+    },
+    {
+        "description": "Trade rebate fund: levy surplus cargo (>30) from non-traders to reward active traders",
+        "code": """\
+def propose_modification(execution_engine):
+    # Mass-conserving trade rebate: redistribute non-trader surplus to traders
+    pool = 0.0
+    traders = []
+    for member in execution_engine.current_members:
+        if member.last_round_actions.get('offer', 0) > 0:
+            traders.append(member)
+        elif member.cargo > 30.0:
+            levy = min(member.cargo, min(4.0, (member.cargo - 30.0) * 0.10))
+            member.cargo -= levy
+            pool += levy
+    if pool > 0.0 and traders:
+        share = pool / len(traders)
+        for member in traders:
+            member.cargo += share
+""",
+    },
+    {
+        "description": "Progressive granary fund: tax cargo above the island average and redistribute to below-average holders",
+        "code": """\
+def propose_modification(execution_engine):
+    # Mass-conserving progressive granary redistribution
+    members = execution_engine.current_members
+    if len(members) < 2:
         return
-    for member in execution_engine.current_members:
-        if member.vitality < floor:
-            member.vitality = min(member.vitality + gift, floor + gift)
-""",
-    },
-    {
-        "description": "Trade bonus: members who performed an offer action this round gain +2 vitality (cooperative incentive)",
-        "code": """\
-def propose_modification(execution_engine):
-    # Incentivize trade by rewarding offering members
-    for member in execution_engine.current_members:
-        if getattr(member, 'last_action', '') == 'offer':
-            member.vitality = min(member.vitality + 2.0, 100.0)
-""",
-    },
-    {
-        "description": "Collective production boost: increase base land yield by 10% for all members to grow the economy",
-        "code": """\
-def propose_modification(execution_engine):
-    # Boost collective wealth — rising tide lifts all boats
-    for member in execution_engine.current_members:
-        bonus = member.land_num * 0.1
-        member.cargo = member.cargo + bonus
+    avg_cargo = sum(m.cargo for m in members) / len(members)
+    pool = 0.0
+    recipients = []
+    for member in members:
+        if member.cargo > avg_cargo + 5.0:
+            levy = min(member.cargo, min(6.0, (member.cargo - avg_cargo) * 0.10))
+            member.cargo -= levy
+            pool += levy
+        elif member.cargo < avg_cargo:
+            recipients.append(member)
+    if pool > 0.0 and recipients:
+        share = pool / len(recipients)
+        for member in recipients:
+            member.cargo += share
 """,
     },
 ]

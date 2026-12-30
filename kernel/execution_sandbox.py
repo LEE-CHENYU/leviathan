@@ -28,6 +28,7 @@ class SandboxResult:
     error: Optional[str] = None
     traceback_str: Optional[str] = None
     intended_actions: list = field(default_factory=list)
+    member_deltas: list = field(default_factory=list)
 
 
 # ── Protocol ───────────────────────────────────

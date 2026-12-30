@@ -104,42 +104,94 @@ def vote(headers):
     except Exception:
         pass
 
-# Mechanism library — the Diplomat's specialty
+# Mechanism library — the Diplomat's specialty (all Layer 0 mass-conserving)
 MECHANISMS = [
     {"trigger": lambda m, p, g: g > 0.35,
-     "desc": "Minimum vitality floor: members below 15 vitality receive +5 from collective fund",
+     "desc": "Emergency relief fund: tax surplus cargo (>25) from healthy members to heal members below 30 vitality",
      "code": """def propose_modification(execution_engine):
+    pool, needy = 0.0, []
     for m in execution_engine.current_members:
-        if m.vitality < 15:
-            m.vitality = min(m.vitality + 5.0, 20.0)
+        if m.vitality < 30.0:
+            needy.append(m)
+        elif m.cargo > 25.0 and m.vitality > 50.0:
+            levy = min(m.cargo, min(4.0, (m.cargo - 25.0) * 0.15))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and needy:
+        share = pool / len(needy)
+        for m in needy:
+            m.vitality = min(100.0, m.vitality + share)
 """},
     {"trigger": lambda m, p, g: m.get("trade_volume", 0) == 0,
-     "desc": "Trade incentive: members who offer resources gain +3 vitality bonus",
+     "desc": "Trade rebate fund: levy surplus cargo (>30) from non-traders to reward members who offer resources",
      "code": """def propose_modification(execution_engine):
+    pool, traders = 0.0, []
     for m in execution_engine.current_members:
         if m.last_round_actions.get('offer', 0) > 0:
-            m.vitality = min(m.vitality + 3.0, 100.0)
+            traders.append(m)
+        elif m.cargo > 30.0:
+            levy = min(m.cargo, min(4.0, (m.cargo - 30.0) * 0.10))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and traders:
+        share = pool / len(traders)
+        for m in traders:
+            m.cargo += share
 """},
     {"trigger": lambda m, p, g: p < 25,
-     "desc": "Economic stimulus: all members receive +2 cargo during low population",
+     "desc": "Crisis stabilization pool: during low population, transfer surplus cargo (>30) to low-cargo survivors",
      "code": """def propose_modification(execution_engine):
-    if len(execution_engine.current_members) < 25:
-        for m in execution_engine.current_members:
-            m.cargo = m.cargo + 2.0
+    members = execution_engine.current_members
+    if len(members) >= 25 or len(members) < 2:
+        return
+    pool, struggling = 0.0, []
+    for m in members:
+        if m.cargo > 30.0:
+            levy = min(m.cargo, min(5.0, (m.cargo - 30.0) * 0.15))
+            m.cargo -= levy
+            pool += levy
+        elif m.cargo < 15.0:
+            struggling.append(m)
+    if pool > 0.0 and struggling:
+        share = pool / len(struggling)
+        for m in struggling:
+            m.cargo += share
 """},
     {"trigger": lambda m, p, g: g > 0.4,
-     "desc": "Progressive production: members with less land get +10% cargo bonus",
+     "desc": "Smallholder support levy: tax surplus cargo from above-average landholders to fund smallholders",
      "code": """def propose_modification(execution_engine):
-    avg_land = sum(m.land_num for m in execution_engine.current_members) / max(len(execution_engine.current_members), 1)
-    for m in execution_engine.current_members:
-        if m.land_num <= avg_land:
-            m.cargo = m.cargo * 1.1
+    members = execution_engine.current_members
+    if len(members) < 2:
+        return
+    avg_land = sum(m.land_num for m in members) / len(members)
+    pool, small = 0.0, []
+    for m in members:
+        if m.land_num > avg_land and m.cargo > 25.0:
+            levy = min(m.cargo, min(5.0, (m.cargo - 25.0) * 0.10))
+            m.cargo -= levy
+            pool += levy
+        elif m.land_num <= avg_land:
+            small.append(m)
+    if pool > 0.0 and small:
+        share = pool / len(small)
+        for m in small:
+            m.cargo += share
 """},
     {"trigger": lambda m, p, g: True,  # fallback
-     "desc": "Collective production boost: all members gain +5% cargo from cooperation",
+     "desc": "Peace dividend fund: fine raiders' cargo and redistribute to peaceful members",
      "code": """def propose_modification(execution_engine):
+    pool, peaceful = 0.0, []
     for m in execution_engine.current_members:
-        m.cargo = m.cargo * 1.05
+        if m.last_round_actions.get('attack', 0) > 0:
+            fine = min(m.cargo, 4.0)
+            m.cargo -= fine
+            pool += fine
+        else:
+            peaceful.append(m)
+    if pool > 0.0 and peaceful:
+        share = pool / len(peaceful)
+        for m in peaceful:
+            m.cargo += share
 """},
 ]
 

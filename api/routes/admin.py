@@ -2,7 +2,7 @@
 
 import hashlib
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -115,3 +115,34 @@ def admin_rollback(request: Request, target_round: int = 0):
     kernel._last_receipt = None
     _emit_admin_event(request, "admin_rollback", key, {"from_round": old_round, "to_round": target_round})
     return {"status": "rolled_back", "from_round": old_round, "to_round": target_round}
+
+
+@router.post("/reset")
+def admin_reset(
+    request: Request,
+    seed: Optional[int] = None,
+    members: Optional[int] = None,
+    land_w: Optional[int] = None,
+    land_h: Optional[int] = None,
+):
+    """Reset the world in-place with a fresh seed while keeping the server running."""
+    key = _require_moderator(request)
+    state = request.app.state.leviathan
+    kernel = state["kernel"]
+    registry = state["registry"]
+    mechanism_registry = state["mechanism_registry"]
+    event_log = state["event_log"]
+    round_state = state["round_state"]
+    mod_state = state["moderator"]
+
+    land_shape = (land_w, land_h) if (land_w and land_h) else None
+    info = kernel.reset(seed=seed, init_member_number=members, land_shape=land_shape)
+    registry.clear()
+    mechanism_registry.clear()
+    event_log.clear()
+    round_state.reset()
+    mod_state.clear_snapshots()
+    mod_state.paused = False
+
+    _emit_admin_event(request, "admin_reset", key, info)
+    return {"status": "reset", **info}

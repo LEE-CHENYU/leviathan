@@ -18,6 +18,7 @@ COPY Leviathan/ Leviathan/
 COPY utils/ utils/
 COPY config/ config/
 COPY scripts/ scripts/
+COPY static/ static/
 
 # Install package in editable mode
 RUN pip install --no-cache-dir -e .

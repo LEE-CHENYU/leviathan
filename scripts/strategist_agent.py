@@ -112,15 +112,23 @@ def agent_action(execution_engine, member_index):
 
 
 def make_mechanism_code(my_id: int, round_num: int) -> str:
-    """Propose a mechanism that gives a small vitality boost to the top performers."""
+    """Propose a mass-conserving frontier rebate funded by surplus cargo hoards."""
     return f"""\
 def propose_modification(execution_engine):
-    # Safety bonus: reward members with land for responsible expansion
-    members = execution_engine.current_members
-    for m in members:
-        land = getattr(m, 'land_num', 0)
-        if land > 2:
-            m.vitality = m.vitality + 0.5
+    # Mass-conserving frontier rebate: tax idle cargo hoards (>35) to heal active landholders
+    pool = 0.0
+    builders = []
+    for m in execution_engine.current_members:
+        if getattr(m, 'land_num', 0) > 2 and m.last_round_actions.get('expand', 0) > 0:
+            builders.append(m)
+        elif m.cargo > 35.0:
+            levy = min(m.cargo, min(4.0, (m.cargo - 35.0) * 0.10))
+            m.cargo -= levy
+            pool += levy
+    if pool > 0.0 and builders:
+        share = pool / len(builders)
+        for m in builders:
+            m.vitality = min(100.0, m.vitality + share)
 """
 
 

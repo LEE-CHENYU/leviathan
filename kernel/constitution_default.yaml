@@ -1,5 +1,5 @@
 kernel_clauses:
-  energy_conservation: "Total vitality cannot be created from nothing"
+  energy_conservation: "Total cargo, vitality (mass/energy), and base productivity cannot be created from nothing by mechanisms"
   identity_permanence: "Agent IDs are permanent and unique"
   determinism: "Same seed + same actions = same outcome"
   canary_before_commit: "No mechanism executes on live state without prior canary testing"

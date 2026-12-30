@@ -28,13 +28,25 @@ class AgentRegistry:
         self._assigned_members: Set[int] = set()
         self._next_id = 1
 
-    def register(self, name: str, description: str, kernel: WorldKernel) -> Optional[AgentRecord]:
+    def register(
+        self,
+        name: str,
+        description: str,
+        kernel: WorldKernel,
+        preferred_member_id: Optional[int] = None,
+    ) -> Optional[AgentRecord]:
         """Register a new agent and assign it to an unoccupied member. Returns None if all members assigned."""
         member_id = None
-        for m in kernel._execution.current_members:
-            if m.id not in self._assigned_members:
-                member_id = m.id
-                break
+        if preferred_member_id is not None:
+            for m in kernel._execution.current_members:
+                if m.id == preferred_member_id and m.id not in self._assigned_members:
+                    member_id = m.id
+                    break
+        if member_id is None:
+            for m in kernel._execution.current_members:
+                if m.id not in self._assigned_members:
+                    member_id = m.id
+                    break
         if member_id is None:
             return None
 
@@ -57,3 +69,18 @@ class AgentRegistry:
 
     def get_by_agent_id(self, agent_id: int) -> Optional[AgentRecord]:
         return self._records.get(agent_id)
+
+    def get_by_member_id(self, member_id: int) -> Optional[AgentRecord]:
+        for rec in self._records.values():
+            if rec.member_id == member_id:
+                return rec
+        return None
+
+    def list_all(self):
+        return list(self._records.values())
+
+    def clear(self) -> None:
+        self._records.clear()
+        self._by_key.clear()
+        self._assigned_members.clear()
+        self._next_id = 1

@@ -84,6 +84,7 @@ class AgentRegisterRequest(BaseModel):
     """Request body for POST /v1/agents/register."""
     name: str
     description: str = ""
+    preferred_member_id: Optional[int] = None
 
 
 class AgentRegisterResponse(BaseModel):

@@ -119,16 +119,28 @@ def agent_action(execution_engine, member_index):
 # ── Mechanism Proposal ────────────────────────────────────────────────────────
 
 def propose_productivity_boost(headers, round_id):
-    """Propose +10% base productivity boost — benefits everyone."""
+    """Propose a mass-conserving frontier rebate funded by idle cargo hoards."""
     code = """
 def propose_modification(execution_engine):
+    pool = 0.0
+    active = []
     for member in execution_engine.current_members:
-        member.cargo = member.cargo * 1.1
+        acts = member.last_round_actions
+        if acts.get('expand', 0) > 0 or acts.get('offer', 0) > 0:
+            active.append(member)
+        elif member.cargo > 30.0:
+            levy = min(member.cargo, min(5.0, (member.cargo - 30.0) * 0.12))
+            member.cargo -= levy
+            pool += levy
+    if pool > 0.0 and active:
+        share = pool / len(active)
+        for member in active:
+            member.cargo += share
 """
     try:
         r = requests.post(f"{BASE}/v1/world/mechanisms/propose", headers=headers, json={
             "code": code.strip(),
-            "description": "Collective productivity boost +10% cargo for all members",
+            "description": "Active enterprise rebate: tax idle surplus cargo (>30) to reward expanding and trading members",
             "idempotency_key": f"round-{round_id}-mech-productivity",
         }, timeout=10)
         print(f"[PROPOSE] {r.status_code} {r.text[:100]}")

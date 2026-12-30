@@ -58,13 +58,14 @@ These are the trusted computing base. If any of these break, the world loses mea
 - The judge execution environment is independent of players.
 - Moderator controls (pause, rollback, ban) cannot be disabled by gameplay.
 
-### I-5. Energy Conservation
+### I-5. Mass & Energy Conservation
 
-> Total vitality cannot be created from nothing.
+> Total cargo, vitality (mass/energy), and base productivity cannot be created from nothing by mechanisms.
 
-- Vitality enters the system through `produce()` (resource extraction from land).
-- Vitality leaves the system through `consume()` (survival cost).
-- No mechanism may create vitality without a conserved source.
+- Resources enter the system through `produce()` (extraction from land) and leave through `consume()` / spoilage.
+- Standing mechanisms may redistribute resources ($\sum \Delta = 0$), burn/tax resources ($\sum \Delta \le 0$), or convert taxed cargo into vitality 1:1 ($\sum \Delta\text{cargo} \le 0$ and $\sum (\Delta\text{cargo} + \Delta\text{vitality}) \le 0$, matching `recover()`).
+- No mechanism may increase total cargo ($\sum \Delta\text{cargo} > 0$), total mass/energy ($\sum (\Delta\text{cargo} + \Delta\text{vitality}) > 0$), or total base productivity ($\sum \Delta\text{productivity} > 0$).
+- Enforced both at canary time (auto-rejected before voting, including multi-season probes for conditional laws) and atomically at runtime inside `WorldKernel.apply_mechanism_deltas()` on post-clamp deltas.
 
 ### I-6. Identity Permanence
 
