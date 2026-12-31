@@ -21,6 +21,16 @@ class Land(SharedLand):
         island: "Island",
         backend: Optional[str] = None,
     ) -> bool:
+        static_mat = getattr(island, "_static_clear_matrix", None)
+        if static_mat is not None:
+            hi = member_to_pass.surviver_id
+            ti = traveler.surviver_id
+            if hi is not None and ti is not None and hi < static_mat.shape[0] and ti < static_mat.shape[1]:
+                allowed = bool(static_mat[hi, ti])
+                if allowed and hasattr(island, "round_action_dict") and "clear" in island.round_action_dict:
+                    island._record_actions("clear", member_to_pass, traveler, 1.0)
+                return allowed
+
         fast_ctx = getattr(island, "_clear_fast_ctx", None)
         if fast_ctx is not None and (backend is None or backend == "inner product"):
             hi = member_to_pass.surviver_id

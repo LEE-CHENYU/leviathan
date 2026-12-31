@@ -135,10 +135,31 @@ class Island(GridIslandBase):
                     member.learned_params[des_name] = np.zeros(n_in, dtype=float)
                     member.parameter_dict[des_name] = vec.copy()
 
+        # Optional monomorphic founder genome initialization (Q-03 branching probe)
+        if bool(self.config.monomorphic_init) and len(self.init_members) > 1:
+            ref_member = self.init_members[0]
+            for member in self.init_members[1:]:
+                for des_name in Member._DECISION_NAMES:
+                    vec = ref_member.innate_params[des_name].copy()
+                    member.innate_params[des_name] = vec.copy()
+                    member.learned_params[des_name] = np.zeros_like(vec)
+                    member.parameter_dict[des_name] = vec.copy()
+
+        # Optional uniform founder clear-bias initialization (Q-01 convergence probe)
+        if self.config.init_clear_bias is not None:
+            bias_val = float(self.config.init_clear_bias)
+            for member in self.init_members:
+                for store in (member.innate_params, member.parameter_dict):
+                    vec = store["clear"].copy()
+                    vec[-1] = bias_val
+                    store["clear"] = member._clip_parameters("clear", vec)
+
         # Propagate learning & optional heuristic-overlay toggles onto initial members
         use_heuristics = bool(self.config.learning_heuristics)
+        lr = float(self.config.learning_rate)
         for member in self.init_members:
             member.use_learning_heuristics = use_heuristics
+            member.learning_rate = lr
         if self.enable_learning:
             for member in self.init_members:
                 member.enable_learning = True
@@ -168,6 +189,8 @@ class Island(GridIslandBase):
         self._round_decision_inputs: Dict[int, Dict[Tuple[str, int], np.ndarray]] = {}
         self._round_attack_pairs: Set[Tuple[int, int]] = set()
         self._round_synergy_volume: Dict[int, float] = {}
+        self._round_parental_credit: Dict[int, List[float]] = {}
+        self._static_clear_matrix: Optional[np.ndarray] = None
         self._color_phase_buffer: Optional[Dict[str, Any]] = None
 
         # Macro statistics & emergent-order history
@@ -942,7 +965,22 @@ class Island(GridIslandBase):
     def get_neighbors(self) -> None:
         self._ensure_overlap_cache()
         comp_graph = self.land.build_component_graph()
-        fast_ctx = self._build_clear_fast_ctx()
+        static_p = self.config.static_clear_prob
+        if static_p is not None:
+            n = len(self.current_members)
+            p_clamped = float(np.clip(float(static_p), 0.0, 1.0))
+            if p_clamped <= 0.0:
+                mat = np.zeros((n, n), dtype=bool)
+            elif p_clamped >= 1.0:
+                mat = np.ones((n, n), dtype=bool)
+            else:
+                mat = self._rng.uniform(0.0, 1.0, size=(n, n)) < p_clamped
+            np.fill_diagonal(mat, True)
+            self._static_clear_matrix = mat
+            fast_ctx = None
+        else:
+            self._static_clear_matrix = None
+            fast_ctx = self._build_clear_fast_ctx()
         self._clear_fast_ctx = fast_ctx
         inv_nb = 1.0 / Member._MAX_NEIGHBOR
         try:
@@ -954,6 +992,7 @@ class Island(GridIslandBase):
                     )
         finally:
             self._clear_fast_ctx = None
+            self._static_clear_matrix = None
 
     # ── Target selection (programmatic inner-product decisions) ──────────────
 
@@ -1951,19 +1990,35 @@ class Island(GridIslandBase):
         self.relationship_modify("benefit", child, member_1, member_1_give)
         self.relationship_modify("benefit", child, member_2, member_2_give)
 
-        self._offer(member_1, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
-        self._offer(member_2, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
+        c1_gift = self._offer(member_1, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
+        c2_gift = self._offer(member_2, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
 
         center_pos = (member_1.center_of_land(self.land) + member_2.center_of_land(self.land)) / 2
+        land_given_1 = 0
+        land_given_2 = 0
         for _ in range(Member._LAND_HERITAGE):
             if member_1.land_num > 1:
+                before = member_1.land_num
                 self._offer_land(
                     member_1, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False
                 )
+                land_given_1 += max(0, before - member_1.land_num)
             if member_2.land_num > 1:
+                before = member_2.land_num
                 self._offer_land(
                     member_2, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False
                 )
+                land_given_2 += max(0, before - member_2.land_num)
+
+        # Track Hamilton r=0.5 inclusive kin-endowment credit for opt-in kin_inclusive/multi_round learning
+        child_vit_credit = 0.5 * float(vitality_base)
+        child_cargo_credit = 0.5 * float(c1_gift + c2_gift)
+        child_land_credit = 0.5 * float(land_given_1 + land_given_2)
+        for parent in (member_1, member_2):
+            acc = self._round_parental_credit.setdefault(parent.id, [0.0, 0.0, 0.0])
+            acc[0] += child_vit_credit
+            acc[1] += child_cargo_credit
+            acc[2] += child_land_credit
 
         if float(self.config.color_adopt_prob) > 0.0:
             if int(member_1.coalition_id) == int(member_2.coalition_id):
@@ -2249,12 +2304,22 @@ class Island(GridIslandBase):
                     action_counts[member_1][decision_name] += 1.0
 
         local_context = None if self.config.strip_global_context else self.round_context
+        reward_mode = str(getattr(self.config, "learning_reward_mode", "myopic")).strip().lower()
+        use_kin_credit = reward_mode in ("kin_inclusive", "multi_round")
+        use_multi_round_trace = reward_mode == "multi_round"
+        trace_decay = float(np.clip(getattr(self.config, "learning_trace_decay", 0.65), 0.0, 0.95))
 
         for member in self.current_members:
             prev = self._round_snapshot.get(member.id, (member.vitality, member.cargo, member.land_num))
             delta_vitality = member.vitality - prev[0]
             delta_cargo = member.cargo - prev[1]
             delta_land = member.land_num - prev[2]
+            if use_kin_credit:
+                credit = self._round_parental_credit.get(member.id)
+                if credit is not None:
+                    delta_vitality += credit[0]
+                    delta_cargo += credit[1]
+                    delta_land += credit[2]
             member.decay_interaction_memory()
             member.update_action_memory(action_counts.get(member.id, {}))
             rewards[member.id] = member.update_round_memory(
@@ -2264,6 +2329,7 @@ class Island(GridIslandBase):
                 local_context,
                 action_counts=action_counts.get(member.id, {}),
             )
+        self._round_parental_credit = {}
 
         for (member_1, member_2), value in self.round_action_dict.get("attack", {}).items():
             if 0 <= member_1 < len(self.all_members) and 0 <= member_2 < len(self.all_members):
@@ -2316,12 +2382,36 @@ class Island(GridIslandBase):
                     except Exception:
                         continue
 
-                for member_1, vecs in per_actor_vecs.items():
-                    if not vecs:
-                        continue
-                    actor = self.all_members[member_1]
-                    mean_vec = vecs[0] if len(vecs) == 1 else np.mean(vecs, axis=0)
-                    actor.apply_reward_update(decision_name, mean_vec, rewards[member_1])
+                if use_multi_round_trace:
+                    # Decay existing eligibility traces and reinforce active + recently active actions
+                    for actor in self.current_members:
+                        if not actor.enable_learning or actor.autopsy() or actor.id not in rewards:
+                            continue
+                        prev_tr = actor._learning_traces.get(decision_name)
+                        vecs = per_actor_vecs.get(actor.id)
+                        cur_vec = None
+                        if vecs:
+                            cur_vec = vecs[0] if len(vecs) == 1 else np.mean(vecs, axis=0)
+                        if prev_tr is None and cur_vec is None:
+                            continue
+                        if prev_tr is None:
+                            new_tr = cur_vec.copy()
+                        elif cur_vec is None:
+                            new_tr = prev_tr * trace_decay
+                        else:
+                            new_tr = prev_tr * trace_decay + cur_vec
+                        if float(np.linalg.norm(new_tr)) < 1e-4:
+                            actor._learning_traces.pop(decision_name, None)
+                            continue
+                        actor._learning_traces[decision_name] = new_tr
+                        actor.apply_reward_update(decision_name, new_tr, rewards[actor.id])
+                else:
+                    for member_1, vecs in per_actor_vecs.items():
+                        if not vecs:
+                            continue
+                        actor = self.all_members[member_1]
+                        mean_vec = vecs[0] if len(vecs) == 1 else np.mean(vecs, axis=0)
+                        actor.apply_reward_update(decision_name, mean_vec, rewards[member_1])
 
             for action_name, decision_name in action_map.items():
                 _apply_update(action_name, decision_name)

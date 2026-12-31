@@ -290,6 +290,11 @@ class Member(IslandMemberBase):
             if config is not None
             else bool(parent_1.free_genome_bounds)
         )
+        lr = (
+            float(config.learning_rate)
+            if config is not None
+            else float(getattr(parent_1, "learning_rate", cls._LEARNING_RATE))
+        )
 
         child = cls(
             name,
@@ -299,6 +304,7 @@ class Member(IslandMemberBase):
             enable_learning=use_learning,
             free_genome_bounds=use_free_bounds,
             use_learning_heuristics=use_heuristics,
+            learning_rate=lr,
         )
         child.parent_ids = [int(parent_1.id), int(parent_2.id)]
         child.generation = max(parent_1.generation, parent_2.generation) + 1
@@ -361,6 +367,7 @@ class Member(IslandMemberBase):
         *,
         use_learning_heuristics: bool = False,
         init_demographics_mode: str = "balanced",
+        learning_rate: Optional[float] = None,
     ) -> None:
         super().__init__(
             name,
@@ -406,6 +413,10 @@ class Member(IslandMemberBase):
         # extra RNG draws or injects strategy-profile / adaptive-scale multipliers at birth.
         self.enable_learning: bool = bool(enable_learning)
         self.use_learning_heuristics: bool = bool(use_learning_heuristics)
+        self.learning_rate: float = (
+            cls._LEARNING_RATE if learning_rate is None else float(learning_rate)
+        )
+        self._learning_traces: Dict[str, np.ndarray] = {}
         self.strategy_profile: Optional[str] = (
             str(self._rng.choice(list(cls._STRATEGY_PROFILES.keys())))
             if (self.enable_learning and self.use_learning_heuristics)
@@ -1207,7 +1218,8 @@ class Member(IslandMemberBase):
         learned = self._ensure_parameter_length(decision_name, source="learned")
         baseline = float(self.strategy_state.get("reward_baseline", 0.0))
         advantage = float(reward) - baseline
-        update = cls._LEARNING_RATE * advantage * np.asarray(input_vector, dtype=float)
+        lr = float(getattr(self, "learning_rate", cls._LEARNING_RATE))
+        update = lr * advantage * np.asarray(input_vector, dtype=float)
         new_eff = self._clip_parameters(decision_name, innate + learned + update)
         self.learned_params[decision_name] = new_eff - innate
         self.parameter_dict[decision_name] = new_eff

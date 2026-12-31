@@ -1566,3 +1566,88 @@ def test_incremental_overlap_cache_append_drop_exact_parity_and_dedup_neighbors(
     assert max_err < 1e-8, f"Incremental overlap cache drift too high: {max_err}"
     # Far fewer full rebuilds than 3 * 45 = 135 (let alone old ~300+ per-birth/death rebuilds)
     assert rebuilds[0] < 30, f"Too many full overlap rebuilds: {rebuilds[0]}"
+
+
+def test_opt_in_q01_static_clear_prob_and_init_clear_bias():
+    cfg_closed = SimulationConfig.preset(
+        "modern", init_member_num=16, land_shape=(6, 6), random_seed=501, static_clear_prob=0.0
+    )
+    isl_closed = Island(16, (6, 6), random_seed=501, config=cfg_closed)
+    isl_closed.get_neighbors()
+    assert all(len(m.current_clear_list) == 0 for m in isl_closed.current_members)
+
+    cfg_open = SimulationConfig.preset(
+        "modern", init_member_num=16, land_shape=(6, 6), random_seed=501, static_clear_prob=1.0
+    )
+    isl_open = Island(16, (6, 6), random_seed=501, config=cfg_open)
+    isl_open.get_neighbors()
+    assert any(len(m.current_clear_list) > 0 for m in isl_open.current_members)
+
+    cfg_bias = SimulationConfig.preset(
+        "modern", init_member_num=12, land_shape=(12, 12), random_seed=502, init_clear_bias=-0.75
+    )
+    isl_bias = Island(12, (12, 12), random_seed=502, config=cfg_bias)
+    assert all(
+        pytest.approx(-0.75) == float(m.innate_params["clear"][-1])
+        for m in isl_bias.current_members
+    )
+
+
+def test_opt_in_q03_monomorphic_init():
+    cfg = SimulationConfig.preset(
+        "modern",
+        init_member_num=16,
+        land_shape=(12, 12),
+        random_seed=503,
+        free_genome_bounds=True,
+        monomorphic_init=True,
+    )
+    isl = Island(16, (12, 12), random_seed=503, config=cfg)
+    ref = isl.current_members[0].genome_vector()
+    for m in isl.current_members[1:]:
+        assert np.allclose(m.genome_vector(), ref, atol=0.0)
+
+
+def test_opt_in_q04_kin_inclusive_and_multi_round_learning_preserve_r1_parity():
+    base_kw = dict(
+        init_member_num=24,
+        land_shape=(16, 16),
+        random_seed=504,
+        learning_heuristics=False,
+        learning_rate=0.08,
+    )
+    r1_stats = []
+    for mode in ("none", "baldwin", "lamarckian"):
+        for rmode in ("myopic", "kin_inclusive", "multi_round"):
+            if mode == "none" and rmode != "myopic":
+                continue
+            cfg = SimulationConfig.preset(
+                "modern", learning_mode=mode, learning_reward_mode=rmode, **base_kw
+            )
+            eng = Engine(config=cfg)
+            eng.step()
+            isl = eng.island
+            r1_stats.append(
+                (
+                    mode,
+                    rmode,
+                    isl.current_member_num,
+                    round(sum(m.cargo for m in isl.current_members), 6),
+                    round(sum(m.vitality for m in isl.current_members), 6),
+                )
+            )
+    # Round 1 must be bit-identical across all clean learning modes and reward modes
+    ref = r1_stats[0][2:]
+    for entry in r1_stats[1:]:
+        assert entry[2:] == ref, f"Round-1 parity broken for {entry[:2]}: {entry[2:]} != {ref}"
+
+    # Multi-round mode populates eligibility traces over multiple steps without errors
+    cfg_mr = SimulationConfig.preset(
+        "modern", learning_mode="baldwin", learning_reward_mode="multi_round", **base_kw
+    )
+    eng_mr = Engine(config=cfg_mr)
+    for _ in range(15):
+        if eng_mr.island.current_member_num <= 2:
+            break
+        eng_mr.step()
+    assert eng_mr.island.current_member_num >= 1

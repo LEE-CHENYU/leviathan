@@ -164,4 +164,27 @@ reconsider_when: Running controlled legacy ablations via SimulationConfig.preset
 created_at: '2026-12-31T02:45:00+00:00'
 ```
 
+## [BT-007] Intermediate Horizontal Gene Blending Under Symmetric Free Genome Bounds
+
+- **Ruled out:** Sweeping linear gift-driven gene blending (`parameter_influence` $\alpha \in [0.03, 0.60]$) with unconstrained zero-mean `free_genome_bounds=True` (`[-1, 1]^{115}`) contracts every resident's gene-vector L2 norm toward zero (`5.69` at $\alpha = 0$ down to `1.47` at $\alpha = 0.30$ by round 30), silencing decisions below `decision_threshold = 1.0` and causing `98.75%` pooled extinction (`79/80` runs across $\alpha \in \{0.03, 0.08, 0.15, 0.30, 0.60\}$ on $32 \times 32$ oases: `0/16` survival at `{0.03, 0.15, 0.30, 0.60}` and `1/16 = 6.25%` at `0.08`, vs `6/16 = 37.5%` at $\alpha = 0$). Exact cloning at $\alpha = 1.0$ restores gene L2 norm (`6.18` early, `6.39` late) without restoring 300-round survival (`1/16 = 6.25%`).
+- **Reconsider when:** Using biologically sign-locked bounds (`free_genome_bounds=False`, which preserves nonzero decision drive and $35.4\%$–$51.0\%$ survival across $\alpha \in [0, 1]$), or implementing norm-preserving spherical interpolation for `parameter_absorb`.
+
+```yaml backtrack
+id: BT-007
+title: Intermediate Horizontal Gene Blending Under Symmetric Free Genome Bounds
+regime:
+  free_genome_bounds: true
+  parameter_influence:
+    min: 0.03
+    max: 0.6
+  decision_threshold: 1.0
+hypothesis: Sweeping linear gift-driven gene blending across alpha in [0, 1] under unconstrained [-1, 1] genome bounds cleanly maps consensus versus fragmentation.
+reason_ruled_out: Repeated convex averaging of zero-mean [-1, 1] gene vectors shrinks L2 norm 3.9x by round 30 (5.69 -> 1.47 at alpha=0.30), pushing inner products below decision_threshold=1.0 and causing 98.75% pooled extinction across alpha in [0.03, 0.60] (0/16 survival at 0.03, 0.15, 0.30, 0.60; 1/16 at 0.08 vs 6/16 at alpha=0). Exact cloning at alpha=1.0 restores gene norm (6.18) though survival stays low (1/16).
+evidence_refs:
+- runs/wave1_q01_q04/q02_chromodynamics.h5#/results/s2a_fb_survived
+- runs/wave1_q01_q04/q02_chromodynamics.h5#/results/s2a_fb_early_gene_l2
+reconsider_when: Using free_genome_bounds=False (sign-locked bounds) or norm-preserving spherical gene blending in parameter_absorb.
+created_at: '2026-12-31T10:08:00+00:00'
+```
+
 

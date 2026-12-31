@@ -7,6 +7,7 @@ from typing import Any, ClassVar, Dict, Optional, Tuple
 
 VALID_MUTATION_MODES: Tuple[str, ...] = ("sparse_gaussian", "legacy_uniform")
 VALID_LEARNING_MODES: Tuple[str, ...] = ("none", "baldwin", "lamarckian")
+VALID_LEARNING_REWARD_MODES: Tuple[str, ...] = ("myopic", "kin_inclusive", "multi_round")
 VALID_INIT_RELATION_MODES: Tuple[str, ...] = ("zero", "legacy_random")
 VALID_INIT_DEMOGRAPHICS_MODES: Tuple[str, ...] = ("balanced", "legacy_wide")
 VALID_COLOR_SIMILARITY_MODES: Tuple[str, ...] = ("exact", "legacy_rgb")
@@ -181,6 +182,14 @@ class SimulationConfig:
     learning_mode: Optional[str] = None     # None -> "baldwin" if enable_learning else "none"; else "none"|"baldwin"|"lamarckian"
     strip_global_context: bool = True       # remove global island entropy leaks from local adaptive learning
     learning_heuristics: bool = False       # False = pure reward-gradient learning; True = legacy strategy-profile/adaptive-scale overlay
+    learning_reward_mode: str = "myopic"    # "myopic" (A-02 default) | "kin_inclusive" | "multi_round"
+    learning_rate: float = 0.05             # within-lifetime reward-gradient step size
+    learning_trace_decay: float = 0.65      # eligibility-trace decay when learning_reward_mode == "multi_round"
+
+    # Lever 7: Controlled experimental probes (opt-in; None/False preserves exact A-02 defaults)
+    static_clear_prob: Optional[float] = None  # Fixed Bernoulli(p) passage control for Q-01 percolation
+    init_clear_bias: Optional[float] = None    # Uniform founder clear-bias init for Q-01 hysteresis tests
+    monomorphic_init: bool = False             # True clones founder 0 genome across all founders (Q-03)
 
     PRESET_NAMES: ClassVar[Tuple[str, ...]] = PRESET_NAMES
     PRESET_METADATA: ClassVar[Dict[str, Dict[str, str]]] = PRESET_METADATA
@@ -249,6 +258,7 @@ __all__ = [
     "VALID_INIT_DEMOGRAPHICS_MODES",
     "VALID_INIT_RELATION_MODES",
     "VALID_LEARNING_MODES",
+    "VALID_LEARNING_REWARD_MODES",
     "VALID_MUTATION_MODES",
     "VALID_TERRAIN_PRESETS",
 ]
