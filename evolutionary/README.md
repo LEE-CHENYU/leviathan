@@ -12,6 +12,8 @@ Each agent (`Member`) carries five inherited weight vectors (`parameter_dict`), 
 - The pair's accumulated history of raids, food gifts, and land gifts, tracked in each direction
 - A constant input that lets each action evolve a baseline tendency
 
+The preset uses 15 of the 23 stored positions per action. The remaining weights stay in the genome for compatibility. The analyzer and sandbox exclude them from behavioral summaries.
+
 A score above the threshold triggers the decision.
 
 ```
@@ -65,7 +67,7 @@ For every preset, parental food and land endowments now carry `phase="reproduce"
 
 ### Reproducing the passage study
 
-The [minimal island lens](../lemmata/lenses/minimal-island.yaml) connects the rules, the closed-border control and the shuffled-permission comparison. All study scripts run from the repository root. A clean checkout can regenerate the local data with the following commands.
+The [minimal island lens](../lemmata/lenses/minimal-island.yaml) connects the rules, the closed-border control and the shuffled-permission comparison. All study scripts run from the repository root. They require `h5py` and `scipy` in addition to the main dependencies. The commands below use the Lemmata CLI for tracking. A clean checkout can regenerate the local data with the following commands.
 
 ```bash
 lemmata track --study "Families and passage on the minimal island" --claim MIN-01,MIN-02 -- .venv/bin/python scripts/explore/run_minimal.py --name baseline
@@ -74,4 +76,11 @@ lemmata track --study "Families and passage on the minimal island" --claim MIN-0
 
 Each starting island runs under eight settings. Two mating rules crossed with three fixed passage probabilities provide six controls. In the other two settings owners choose who may travel, with an optional shuffle among immediate neighbors. That shuffle preserves each owner's local grant count at its current state. It can change who ultimately reaches a destination. Newborn endowments are counted separately and pairs continue playing until the last resident dies or 300 rounds pass.
 
-To reproduce the larger maps locally, use `scripts/explore/replicate_minimal.py --local --host Haku --workers 4` and repeat with `--host Mononoke` for the other seed block. Run `scripts/explore/plot_minimal.py` with the same Python interpreter once both blocks are complete. Each simulation script protects existing HDF5 output from accidental replacement.
+To reproduce the larger maps locally, use `scripts/explore/replicate_minimal.py --local --host Haku --workers 4` and repeat with `--host Mononoke` for the other seed block. Run `scripts/explore/plot_minimal.py` with the same Python interpreter once both blocks are complete. To analyze early raids and voluntary gifts, run `scripts/explore/early_minimal.py --plot-only` with the local baseline data. Each simulation script protects existing HDF5 output from accidental replacement.
+
+For the temporary raid limit in [MIN-05](../lemmata/claims/MIN-05.md), generate the baseline first. The control script replays the first 20 rounds and checks both passage settings against it. The restriction applies only in this experiment.
+
+```bash
+lemmata track --study "Families and passage on the minimal island" --claim MIN-05 -- .venv/bin/python scripts/explore/early_raid_control.py
+lemmata track --study "Families and passage on the minimal island" --claim MIN-05 -- .venv/bin/python scripts/explore/early_raid_control.py --plot-only
+```

@@ -188,3 +188,25 @@ created_at: '2026-12-31T10:08:00+00:00'
 ```
 
 
+
+## [BT-008] A closed border also prevented births
+
+Older islands required permission even for two willing parents who lived next door. Closing every border prevented every birth, so everyone eventually died of old age or earlier. The older survival curve still describes those rules. Its closed endpoint alone cannot tell us whether families need long-distance travel or outside help. The new controls change only the mating rule within the minimal preset.
+
+```yaml backtrack
+id: BT-008
+title: A closed border also prevented births
+regime:
+  static_clear_prob: 0.0
+  adjacent_reproduction: false
+hypothesis: Extinction when travel is banned establishes that distant contacts are essential for survival.
+reason_ruled_out: The permit requirement removes all potential parents when every gate is closed. Finite lifetimes then force extinction independently of food supply and raids.
+evidence_refs:
+- evolutionary/island.py
+- tests/test_minimal.py
+- lemmata/claims/PERC-01.md
+- lemmata/claims/MIN-01.md
+- runs/minimal/baseline.h5#/results/births
+reconsider_when: Direct neighbors can reproduce regardless of travel permission and the study controls access to more distant contacts.
+created_at: '2026-12-31T21:47:00+00:00'
+```

@@ -1,0 +1,35 @@
+{
+  "receipt_id": "rcpt-8451a9d92897",
+  "contract_id": "default-physics-check",
+  "contract_sha256": "6a98f346c8da2e2fddd048041a040571f58816b4a1f076702efeffc7b1638f38",
+  "conventions_sha256": "9c0af196262da2391f68428c693110aa1ebcff28982f84774204b691f27ce3ba",
+  "run_id": "run-a4615c74",
+  "passed": true,
+  "results": [
+    {
+      "name": "conventions_match",
+      "passed": true,
+      "status": "pass",
+      "measured": 0.0,
+      "tolerance": 0.0,
+      "message": "All 0 ASSERT_CONVENTION statement(s) match lemmata/conventions.yaml.",
+      "observations": 0
+    },
+    {
+      "name": "no_nan_inf",
+      "passed": true,
+      "status": "pass",
+      "measured": 0.0,
+      "tolerance": 0.0,
+      "message": "All 16 numeric array(s)/value(s) are finite.",
+      "observations": 16
+    }
+  ],
+  "created_at": "2026-12-31T21:51:55.229078+00:00",
+  "receipt_sha256": "2dac9e7b1c24cad5ce155be8e352683378533a6da8766e54ec4eed7d7fe4d598",
+  "source_sha256": {
+    "scripts/explore/plot_minimal.py": "b4f840655f117daa77f331a09d4b6ee29177137d39ec8477f1edf4288a504a17"
+  },
+  "conventions_file": "lemmata/conventions.yaml",
+  "metrics_sha256": "850deb9713618a0f7e1bf134c6e55d540cb20af471a921e3395a358a02b938fb"
+}

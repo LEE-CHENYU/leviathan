@@ -1,0 +1,21 @@
+id: minimal-island
+title: Families and borders on the minimal island
+spine:
+- A-03
+- MIN-01
+- MIN-02
+- MIN-03
+- MIN-04
+- MIN-05
+appendix:
+- A-02
+- PERC-01
+deferred_clusters:
+- cluster: Pre-Fix V1 Diagnostics
+  reason: These checks describe earlier island rules.
+- cluster: Playable Sandbox Visuals
+  reason: The playable sandbox has its own lens.
+- cluster: Societies And Geography
+  reason: The first controls hold terrain and resource rules fixed.
+- cluster: Keeping Evolution Alive
+  reason: Long-term diversity is a separate research question.
