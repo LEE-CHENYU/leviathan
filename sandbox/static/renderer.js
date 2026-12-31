@@ -654,8 +654,12 @@ export class IslandRenderer {
     this.activeBrush = 'inspect';
     this.brushRadius = 1.5;
 
-    // Animated overlays
+    // Animated & pinned overlays
     this.effects = [];
+    this.pinnedEvents = [];
+    this.deathMarkers = new Map(); // "r,c" -> death event
+    this.isReplayFrame = false;
+    this.highlightedEvent = null;
     this.beacon = null;
     this.lastEventRound = -1;
     this._colorLerp = null; // smooth RGB cross-fade when an existing creature switches team banner
@@ -773,6 +777,16 @@ export class IslandRenderer {
     this.requestRedraw();
   }
 
+  setHighlightedEvent(ev) {
+    this.highlightedEvent = ev || null;
+    this.requestRedraw();
+  }
+
+  getDeathAt(r, c) {
+    if (!this.deathMarkers || this.deathMarkers.size === 0) return null;
+    return this.deathMarkers.get(`${r},${c}`) || null;
+  }
+
   triggerBeacon(r, c, rgb = [250, 204, 21]) {
     this.beacon = {
       r,
@@ -786,6 +800,9 @@ export class IslandRenderer {
 
   clearAnimations() {
     this.effects = [];
+    this.pinnedEvents = [];
+    this.deathMarkers.clear();
+    this.highlightedEvent = null;
     this.beacon = null;
     this.lastEventRound = -1;
     this._colorLerp = null;
@@ -875,12 +892,21 @@ export class IslandRenderer {
       }
     }
 
+    this.isReplayFrame = Boolean(isReplay);
+    const frameEvents = frame.meta?.events || [];
+    this.pinnedEvents = frameEvents;
+    this.deathMarkers.clear();
+    for (const ev of frameEvents) {
+      if (ev && ev.type === 'death' && Array.isArray(ev.from_pos) && ev.from_pos.length >= 2) {
+        this.deathMarkers.set(`${ev.from_pos[0]},${ev.from_pos[1]}`, ev);
+      }
+    }
+
     if (!isReplay && frame.round !== this.lastEventRound) {
       this.lastEventRound = frame.round;
-      this._ingestEvents(frame.meta?.events || []);
+      this._ingestEvents(frameEvents);
     } else if (isReplay) {
       this.effects = [];
-      this._ingestEvents(frame.meta?.events || [], true);
     }
 
     this._computeLayout();
@@ -889,10 +915,31 @@ export class IslandRenderer {
 
   _ingestEvents(events, replayStatic = false) {
     const now = performance.now();
-    if (this.effects.length > 160) {
-      this.effects.splice(0, this.effects.length - 120);
+    const MAX_INGEST_PER_FRAME = 100;
+    const MAX_ACTIVE_EFFECTS = 160;
+
+    let batch = events;
+    if (Array.isArray(events) && events.length > MAX_INGEST_PER_FRAME) {
+      const high = [];
+      const rest = [];
+      for (const ev of events) {
+        if (!ev || !ev.from_pos) continue;
+        const t = ev.type;
+        if (t === 'schism' || t === 'death' || t === 'kill' || t === 'birth' || t === 'attack') {
+          high.push(ev);
+        } else {
+          rest.push(ev);
+        }
+      }
+      if (high.length >= MAX_INGEST_PER_FRAME) {
+        batch = high.slice(0, MAX_INGEST_PER_FRAME);
+      } else {
+        rest.sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+        batch = high.concat(rest.slice(0, MAX_INGEST_PER_FRAME - high.length));
+      }
     }
-    for (const ev of events) {
+
+    for (const ev of batch) {
       if (!ev || !ev.from_pos) continue;
       const type = ev.type;
       let duration = 850;
@@ -928,6 +975,10 @@ export class IslandRenderer {
         duration,
         shards,
       });
+    }
+
+    if (this.effects.length > MAX_ACTIVE_EFFECTS) {
+      this.effects.splice(0, this.effects.length - MAX_ACTIVE_EFFECTS);
     }
   }
 
@@ -1344,11 +1395,19 @@ export class IslandRenderer {
       this._drawSilkRoads(ctx, this.lens === 'silk_roads' ? 1.0 : 0.80, this.lens === 'silk_roads');
     }
 
-    // Overlay: Live Drama sparks (dialed back in silk_roads lens so corridors stay unmistakably distinct)
+    // Overlay: Live Drama sparks (or persistent static overlays when paused / in Instant Replay)
     if (this.lens === 'drama' || this.overlaySparks) {
       const sparkAlpha =
         this.lens === 'drama' ? 1.0 : this.lens === 'silk_roads' ? 0.28 : 0.84;
-      this._drawEffects(ctx, now, sparkAlpha);
+      const showPinned =
+        (this.isReplayFrame || Boolean(this.frame?.meta?.paused)) &&
+        this.effects.length === 0 &&
+        this.pinnedEvents.length > 0;
+      if (showPinned) {
+        this._drawPinnedEvents(ctx, sparkAlpha * 0.72);
+      } else {
+        this._drawEffects(ctx, now, sparkAlpha);
+      }
     }
 
     // Selected creature friend / grudge relationship links on canvas
@@ -1358,6 +1417,16 @@ export class IslandRenderer {
 
     // Creature home / capital markers drawn crisp above dimmed background & labels
     this._drawCreatureMarkers(ctx, mapLeft, mapTop, tileSize);
+
+    // Persistent fallen-creature tombstones for deaths occurring on this round frame
+    if (this.deathMarkers.size > 0) {
+      this._drawDeathMarkers(ctx, mapLeft, mapTop, tileSize);
+    }
+
+    // Bright spotlight for a hovered event in the Round Trace panel
+    if (this.highlightedEvent) {
+      this._drawHighlightedEvent(ctx, this.highlightedEvent);
+    }
 
     // Selection & Hover agent territory outlines
     if (this.hoveredAgentId !== null && this.hoveredAgentId !== this.selectedAgentId) {
@@ -2457,6 +2526,251 @@ export class IslandRenderer {
         ctx.stroke();
       }
     }
+    ctx.restore();
+  }
+
+  _drawPinnedEvents(ctx, opacity) {
+    if (!this.pinnedEvents || this.pinnedEvents.length === 0) return;
+    const { mapLeft, mapTop, mapW, mapH, tileSize, H, W } = this.layout;
+    const MAX_PINNED_DRAWN = 200;
+
+    let drawList = this.pinnedEvents;
+    if (drawList.length > MAX_PINNED_DRAWN) {
+      const high = [];
+      const rest = [];
+      for (const ev of drawList) {
+        if (!ev) continue;
+        const t = ev.type;
+        if (t === 'schism' || t === 'attack' || t === 'birth' || t === 'offer_land') {
+          high.push(ev);
+        } else if (t === 'offer') {
+          rest.push(ev);
+        }
+      }
+      if (high.length >= MAX_PINNED_DRAWN) {
+        drawList = high.slice(0, MAX_PINNED_DRAWN);
+      } else {
+        rest.sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+        drawList = high.concat(rest.slice(0, MAX_PINNED_DRAWN - high.length));
+      }
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(mapLeft, mapTop, mapW, mapH);
+    ctx.clip();
+
+    for (const ev of drawList) {
+      if (!ev || !Array.isArray(ev.from_pos) || ev.from_pos.length < 2) continue;
+      const type = ev.type;
+      if (type === 'colonize' || type === 'death' || type === 'kill') continue;
+
+      const r1 = ev.from_pos[0];
+      const c1 = ev.from_pos[1];
+      const toPos = Array.isArray(ev.to_pos) && ev.to_pos.length >= 2 ? ev.to_pos : ev.from_pos;
+      const r2 = toPos[0];
+      const c2 = toPos[1];
+      const x1 = mapLeft + (c1 + 0.5) * tileSize;
+      const y1 = mapTop + (r1 + 0.5) * tileSize;
+      const dr = wrapDelta(r1, r2, H);
+      const dc = wrapDelta(c1, c2, W);
+      const x2 = x1 + dc * tileSize;
+      const y2 = y1 + dr * tileSize;
+
+      if (type === 'attack') {
+        ctx.strokeStyle = `rgba(244, 63, 94, ${(opacity * 0.78).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1.5, tileSize * 0.09);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Small directional arrowhead at target
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const head = Math.max(4, tileSize * 0.22);
+        ctx.fillStyle = `rgba(254, 205, 211, ${(opacity * 0.9).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - 0.42), y2 - head * Math.sin(ang - 0.42));
+        ctx.lineTo(x2 - head * Math.cos(ang + 0.42), y2 - head * Math.sin(ang + 0.42));
+        ctx.closePath();
+        ctx.fill();
+      } else if (type === 'offer' || type === 'offer_land') {
+        const mx = (x1 + x2) * 0.5 - (y2 - y1) * 0.2;
+        const my = (y1 + y2) * 0.5 + (x2 - x1) * 0.2;
+        const col = type === 'offer_land' ? [52, 211, 153] : [251, 191, 36];
+        ctx.strokeStyle = rgbStr(col[0], col[1], col[2], opacity * 0.52);
+        ctx.lineWidth = Math.max(1.2, tileSize * 0.07);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(mx, my, x2, y2);
+        ctx.stroke();
+      } else if (type === 'schism') {
+        ctx.strokeStyle = `rgba(192, 132, 252, ${(opacity * 0.95).toFixed(2)})`;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(x1, y1, Math.max(6, tileSize * 0.65), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (type === 'birth') {
+        ctx.strokeStyle = `rgba(52, 211, 153, ${(opacity * 0.85).toFixed(2)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(x2, y2, Math.max(5, tileSize * 0.5), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawDeathMarkers(ctx, originX, originY, tileSize) {
+    if (tileSize < 6) return;
+    const { mapLeft, mapTop, mapW, mapH } = this.layout;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(mapLeft, mapTop, mapW, mapH);
+    ctx.clip();
+
+    for (const ev of this.deathMarkers.values()) {
+      const [r, c] = ev.from_pos;
+      const cx = originX + (c + 0.5) * tileSize;
+      const cy = originY + (r + 0.5) * tileSize;
+      const rad = Math.max(5.2, Math.min(10.5, tileSize * 0.36));
+      const teamRgb = harmonizeTeamRgb(ev.actor_rgb || [244, 63, 94]);
+
+      // Crimson outer alert ring
+      ctx.fillStyle = 'rgba(136, 19, 55, 0.88)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad + 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad + 2.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Former team color inner ring
+      ctx.strokeStyle = rgbStr(teamRgb[0], teamRgb[1], teamRgb[2], 0.95);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Crisp white X marker
+      const arm = Math.max(2.6, rad * 0.48);
+      ctx.strokeStyle = '#fff1f2';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy - arm);
+      ctx.lineTo(cx + arm, cy + arm);
+      ctx.moveTo(cx + arm, cy - arm);
+      ctx.lineTo(cx - arm, cy + arm);
+      ctx.stroke();
+
+      // Compact name tag when tiles are large enough
+      if (tileSize >= 14 && ev.actor_name) {
+        const label = `✕ ${ev.actor_name}`;
+        ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+        const tw = ctx.measureText(label).width;
+        const pw = tw + 10;
+        const ph = 15;
+        const px = Math.max(mapLeft + 3, Math.min(mapLeft + mapW - pw - 3, cx - pw * 0.5));
+        const py = Math.max(mapTop + 3, cy - rad - ph - 4);
+        drawRoundedRectPath(ctx, px, py, pw, ph, 4);
+        ctx.fillStyle = 'rgba(136, 19, 55, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(251, 113, 133, 0.8)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fff1f2';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, px + pw * 0.5, py + ph * 0.5 + 0.5);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawHighlightedEvent(ctx, ev) {
+    if (!ev || !Array.isArray(ev.from_pos) || ev.from_pos.length < 2) return;
+    const { mapLeft, mapTop, mapW, mapH, tileSize, H, W } = this.layout;
+    const r1 = ev.from_pos[0];
+    const c1 = ev.from_pos[1];
+    const toPos = Array.isArray(ev.to_pos) && ev.to_pos.length >= 2 ? ev.to_pos : ev.from_pos;
+    const r2 = toPos[0];
+    const c2 = toPos[1];
+    const x1 = mapLeft + (c1 + 0.5) * tileSize;
+    const y1 = mapTop + (r1 + 0.5) * tileSize;
+    const dr = wrapDelta(r1, r2, H);
+    const dc = wrapDelta(c1, c2, W);
+    const x2 = x1 + dc * tileSize;
+    const y2 = y1 + dr * tileSize;
+
+    const colorByType = {
+      attack: '#fb7185',
+      kill: '#f43f5e',
+      death: '#f43f5e',
+      offer: '#fbbf24',
+      offer_land: '#34d399',
+      colonize: '#34d399',
+      birth: '#6ee7b7',
+      schism: '#c084fc',
+      color_change: '#38bdf8',
+    };
+    const stroke = colorByType[ev.type] || '#38bdf8';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(mapLeft, mapTop, mapW, mapH);
+    ctx.clip();
+
+    // Spotlight line/arc if two distinct points
+    if (Math.hypot(x2 - x1, y2 - y1) >= 2) {
+      ctx.strokeStyle = 'rgba(7, 11, 20, 0.85)';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const head = Math.max(7, tileSize * 0.34);
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - head * Math.cos(ang - 0.42), y2 - head * Math.sin(ang - 0.42));
+      ctx.lineTo(x2 - head * Math.cos(ang + 0.42), y2 - head * Math.sin(ang + 0.42));
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Bright endpoint rings
+    const ringR = Math.max(7, tileSize * 0.46);
+    for (const [px, py] of [[x1, y1], [x2, y2]]) {
+      ctx.strokeStyle = '#070b14';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(px, py, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(px, py, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 

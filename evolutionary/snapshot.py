@@ -250,11 +250,125 @@ def _sanitize_event(ev: Dict[str, Any]) -> Dict[str, Any]:
         "target_rgb": list(_clip_rgb(ev.get("target_rgb", (200, 200, 200)))),
         "same_color": bool(ev.get("same_color", False)),
     }
+    if ev.get("seq") is not None:
+        out["seq"] = int(ev["seq"])
     if ev.get("round") is not None:
         out["round"] = int(ev["round"])
     if ev.get("coalition_id") is not None:
         out["coalition_id"] = int(ev["coalition_id"])
+
+    for str_key in (
+        "phase",
+        "actor_name",
+        "target_name",
+        "cause",
+        "cause_label",
+        "summary",
+        "coalition_name",
+        "old_coalition_name",
+        "new_coalition_name",
+    ):
+        val = ev.get(str_key)
+        if val is not None:
+            out[str_key] = str(val)
+
+    for int_key in ("age", "land_lost", "old_coalition_id", "new_coalition_id"):
+        val = ev.get(int_key)
+        if val is not None:
+            out[int_key] = int(val)
+
+    for flt_key in (
+        "damage",
+        "steal",
+        "loot_gained",
+        "attack_cost",
+        "retaliation",
+        "actor_vit_before",
+        "actor_vit_after",
+        "target_vit_before",
+        "target_vit_after",
+        "gained",
+        "synergy_bonus",
+        "upkeep",
+        "vit_start",
+        "combat_damage_taken",
+        "raid_self_damage",
+        "vit_before_upkeep",
+        "cargo_left",
+    ):
+        val = ev.get(flt_key)
+        if val is not None:
+            out[flt_key] = round(_safe_float(val, 0.0), 2)
+
+    for bool_key in ("defender_died", "attacker_died", "conquest"):
+        if ev.get(bool_key) is not None:
+            out[bool_key] = bool(ev[bool_key])
+
+    if isinstance(ev.get("parent_ids"), (list, tuple)):
+        out["parent_ids"] = [int(x) for x in ev["parent_ids"]]
+    if isinstance(ev.get("parent_names"), (list, tuple)):
+        out["parent_names"] = [str(x) for x in ev["parent_names"]]
+    if isinstance(ev.get("attackers"), list):
+        out["attackers"] = [
+            {
+                "id": int(a.get("id", -1)),
+                "name": str(a.get("name", "")),
+                "damage": round(_safe_float(a.get("damage", 0.0)), 2),
+                "steal": round(_safe_float(a.get("steal", 0.0)), 2),
+            }
+            for a in ev["attackers"]
+            if isinstance(a, dict)
+        ]
+    if ev.get("old_rgb") is not None:
+        out["old_rgb"] = list(_clip_rgb(ev["old_rgb"]))
+    if ev.get("new_rgb") is not None:
+        out["new_rgb"] = list(_clip_rgb(ev["new_rgb"]))
     return out
+
+
+_MAX_FRAME_EVENTS: int = 240
+_HIGH_PRIORITY_EVENT_TYPES: Set[str] = {"death", "kill", "schism", "birth", "color_change", "attack"}
+
+
+def _select_frame_events(raw_events: Sequence[Dict[str, Any]], max_events: int = _MAX_FRAME_EVENTS) -> List[Dict[str, Any]]:
+    """Bound visual events packed into LVF1 frames while keeping all high-signal events."""
+    if len(raw_events) <= max_events:
+        return list(raw_events)
+
+    indexed = list(enumerate(raw_events))
+    high = [(i, ev) for i, ev in indexed if str(ev.get("type", "")) in _HIGH_PRIORITY_EVENT_TYPES]
+    if len(high) >= max_events:
+        # Always preserve all deaths/schisms first, then cap remaining high-signal events
+        critical = [(i, ev) for i, ev in high if str(ev.get("type", "")) in ("death", "kill", "schism")]
+        other_high = [(i, ev) for i, ev in high if str(ev.get("type", "")) not in ("death", "kill", "schism")]
+        rem = max(0, max_events - len(critical))
+        chosen = critical + other_high[:rem]
+        chosen.sort(key=lambda pair: pair[0])
+        return [ev for _, ev in chosen]
+
+    chosen = list(high)
+    rem = max_events - len(chosen)
+    mid = [(i, ev) for i, ev in indexed if str(ev.get("type", "")) in ("offer_land", "colonize")]
+    if len(mid) <= rem:
+        chosen.extend(mid)
+        rem -= len(mid)
+    else:
+        chosen.extend(mid[:rem])
+        rem = 0
+
+    if rem > 0:
+        rest = [
+            (i, ev)
+            for i, ev in indexed
+            if str(ev.get("type", "")) not in _HIGH_PRIORITY_EVENT_TYPES
+            and str(ev.get("type", "")) not in ("offer_land", "colonize")
+        ]
+        # Keep the largest-amount gifts/offers for clear visual arcs
+        rest.sort(key=lambda pair: -_safe_float(pair[1].get("amount", 0.0)))
+        chosen.extend(rest[:rem])
+
+    chosen.sort(key=lambda pair: pair[0])
+    return [ev for _, ev in chosen]
 
 
 def build_frame_metadata(
@@ -300,6 +414,7 @@ def build_frame_metadata(
                 "vit": round(_safe_float(getattr(m, "vitality", 0.0)), 2),
                 "cargo": round(_safe_float(getattr(m, "cargo", 0.0)), 2),
                 "age": int(getattr(m, "age", 0)),
+                "upkeep": round(_safe_float(getattr(m, "consumption", 15.0)), 1),
                 "gen": int(getattr(m, "generation", 0)),
                 "founder_id": fid,
                 "coalition_id": cid,
@@ -371,9 +486,16 @@ def build_frame_metadata(
         if len(clear_edges) >= max_edges:
             break
 
-    # Round events
-    raw_events = list(getattr(island, "last_round_events", []) or [])
-    events_payload = [_sanitize_event(ev) for ev in raw_events]
+    # Round events (prefer chronicle-enriched trace events for this round when present)
+    trace_for_round = chronicle.get_round_trace(round_num) if chronicle is not None else None
+    raw_events = (
+        list(trace_for_round.get("events", []))
+        if trace_for_round is not None and len(trace_for_round.get("events", [])) >= len(getattr(island, "last_round_events", []) or [])
+        else list(getattr(island, "last_round_events", []) or [])
+    )
+    total_round_events = len(raw_events)
+    selected_events = _select_frame_events(raw_events)
+    events_payload = [_sanitize_event(ev) for ev in selected_events]
 
     # Metrics (with clean live fallbacks for round 0 before first step)
     color_fallback = _compute_fallback_color_metrics(living)
@@ -418,10 +540,13 @@ def build_frame_metadata(
         "metrics": metrics,
         "clear_edges": clear_edges,
         "events": events_payload,
+        "total_round_events": total_round_events,
         "agents": agents_payload,
         "clade_shares": clade_shares,
         "chronicle": chronicle.recent_events(limit=25) if chronicle is not None else [],
         "replay_available_rounds": chronicle.replay_range() if chronicle is not None else [],
+        "trace_available_rounds": chronicle.trace_range() if chronicle is not None else [],
+        "round_digest": trace_for_round.get("digest", "") if trace_for_round is not None else "",
         "laws": laws,
     }
     if control_seq is not None:
@@ -791,6 +916,19 @@ def inspect_member(
                 }
             )
 
+    upkeep_val = round(_safe_float(getattr(member, "consumption", 15.0)), 2)
+    vit_val = round(_safe_float(getattr(member, "vitality", 0.0)), 2)
+    combat_margin = round(max(0.0, vit_val - upkeep_val), 2) if alive else 0.0
+    raw_death = getattr(member, "death_record", None)
+    death_record = dict(raw_death) if isinstance(raw_death, dict) else None
+    raw_history = list(getattr(member, "round_history", ()) or ())
+    round_history = [dict(row) for row in reversed(raw_history[-20:])]
+    recent_events = (
+        [_sanitize_event(ev) for ev in chronicle.member_events(int(member.id), limit=25)]
+        if chronicle is not None
+        else []
+    )
+
     return {
         "id": int(member.id),
         "name": str(member.name),
@@ -802,7 +940,9 @@ def inspect_member(
         "parent_ids": [int(pid) for pid in getattr(member, "parent_ids", [])],
         "children_count": len(getattr(member, "children_ids", [])),
         "age": int(getattr(member, "age", 0)),
-        "vitality": round(_safe_float(getattr(member, "vitality", 0.0)), 2),
+        "vitality": vit_val,
+        "upkeep_per_round": upkeep_val,
+        "combat_margin": combat_margin,
         "cargo": round(_safe_float(getattr(member, "cargo", 0.0)), 2),
         "land_num": int(getattr(member, "land_num", 0)),
         "productivity": round(_safe_float(getattr(member, "productivity", 0.0)), 2),
@@ -817,7 +957,64 @@ def inspect_member(
             "grudges": grudges_out,
         },
         "editable_genes": editable_genes,
+        "death_record": death_record,
+        "round_history": round_history,
+        "recent_events": recent_events,
     }
+
+
+def build_member_roster(
+    island: Any,
+    chronicle: Optional[Chronicle] = None,
+) -> List[Dict[str, Any]]:
+    """Build a compact roster of all living and deceased members for history filtering and autopsy lookup."""
+    living_ids = {int(m.id) for m in getattr(island, "current_members", [])}
+    land = getattr(island, "land", None)
+    roster: List[Dict[str, Any]] = []
+    for m in getattr(island, "all_members", []):
+        mid = int(m.id)
+        alive = mid in living_ids
+        cid = _member_coalition_id(m)
+        rgb = list(_clip_rgb(getattr(m, "_current_color", (180, 180, 180))))
+        cname = (
+            chronicle.name_for_coalition(cid, rgb)
+            if chronicle is not None
+            else default_coalition_name(cid, rgb)
+        )
+        death_rec = getattr(m, "death_record", None)
+        pos = (
+            _member_pos(m, land)
+            if alive
+            else (list(death_rec["pos"]) if isinstance(death_rec, dict) and death_rec.get("pos") else [0, 0])
+        )
+        roster.append(
+            {
+                "id": mid,
+                "name": str(m.name),
+                "alive": alive,
+                "coalition_id": cid,
+                "coalition_name": cname,
+                "rgb": rgb,
+                "age": int(getattr(m, "age", 0)),
+                "generation": int(getattr(m, "generation", 0)),
+                "vitality": round(_safe_float(getattr(m, "vitality", 0.0)), 1),
+                "upkeep_per_round": round(_safe_float(getattr(m, "consumption", 15.0)), 1),
+                "cargo": round(_safe_float(getattr(m, "cargo", 0.0)), 1),
+                "land_num": int(getattr(m, "land_num", 0)),
+                "pos": pos,
+                "death_round": int(death_rec["round"]) if isinstance(death_rec, dict) and death_rec.get("round") is not None else None,
+                "death_cause": str(death_rec["cause"]) if isinstance(death_rec, dict) and death_rec.get("cause") else None,
+                "death_cause_label": str(death_rec["cause_label"]) if isinstance(death_rec, dict) and death_rec.get("cause_label") else None,
+            }
+        )
+    roster.sort(
+        key=lambda r: (
+            0 if r["alive"] else 1,
+            -(r["land_num"] if r["alive"] else (r["death_round"] or 0)),
+            r["id"],
+        )
+    )
+    return roster
 
 
 __all__ = [
@@ -829,6 +1026,7 @@ __all__ = [
     "LVF1_MAGIC",
     "build_frame_metadata",
     "build_frame_snapshot",
+    "build_member_roster",
     "inspect_member",
     "pack_binary_frame",
     "unpack_binary_frame",

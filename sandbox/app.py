@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
+# Keep small-matrix BLAS ops single-threaded to avoid OpenBLAS thread-wakeup cliffs
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import argparse
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -340,6 +347,31 @@ def create_app(
             return await asyncio.to_thread(session.inspect_member, member_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/history")
+    async def api_history(
+        round: Optional[int] = Query(default=None, ge=0),
+        from_round: Optional[int] = Query(default=None, ge=0),
+        to_round: Optional[int] = Query(default=None, ge=0),
+        member_id: Optional[int] = Query(default=None, ge=0),
+        types: Optional[str] = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> Dict[str, Any]:
+        type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+        return await asyncio.to_thread(
+            session.get_history,
+            round_num=round,
+            from_round=from_round,
+            to_round=to_round,
+            member_id=member_id,
+            types=type_list,
+            limit=limit,
+        )
+
+    @app.get("/api/members")
+    async def api_members() -> Dict[str, Any]:
+        roster = await asyncio.to_thread(session.get_member_roster)
+        return {"members": roster}
 
     @app.post("/api/splice")
     async def api_splice(payload: Dict[str, Any] = Body(default_factory=dict)) -> Dict[str, Any]:

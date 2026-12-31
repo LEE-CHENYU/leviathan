@@ -1647,6 +1647,53 @@ input[type="range"] {
 .chronicle-chip.kind-trojan {
   border-color: rgba(244, 63, 94, 0.45);
 }
+.chronicle-chip.kind-death {
+  border-color: rgba(244, 63, 94, 0.65);
+  background: rgba(136, 19, 55, 0.28);
+  color: #ffe4e6;
+}
+.chronicle-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.btn-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s;
+}
+.btn-trace-pill:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(125, 211, 252, 0.72);
+}
+.btn-trace-pill.has-deaths {
+  border-color: rgba(244, 63, 94, 0.65);
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+}
+.trace-pill-count {
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.78);
+  font-size: 9.5px;
+}
+.btn-replay-step {
+  padding: 2px 6px !important;
+  min-width: 22px;
+  line-height: 1.2;
+}
 .chronicle-round {
   font-size: 10px;
   font-weight: 700;
@@ -2293,6 +2340,492 @@ input[type="range"] {
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* Right Sidebar Tabs & Forensic Round Trace */
+.right-dock-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  flex: 0 0 auto;
+}
+.right-dock-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.right-dock-tab:hover {
+  color: var(--text-primary);
+  background: rgba(30, 44, 69, 0.55);
+}
+.right-dock-tab.active {
+  background: var(--accent-cyan-soft);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.4);
+}
+.trace-tab-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: rgba(244, 63, 94, 0.28);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+}
+.right-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* Glass Brain Upkeep, Autopsy & Round History */
+.upkeep-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.upkeep-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+}
+.upkeep-pill.warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.upkeep-pill.danger {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+}
+
+.autopsy-card {
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, rgba(136, 19, 55, 0.34), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(244, 63, 94, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.autopsy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.autopsy-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fecdd3;
+}
+.autopsy-round {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fda4af;
+}
+.autopsy-detail {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #f1f5f9;
+}
+.autopsy-waterfall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10px;
+}
+.wf-chip {
+  padding: 1.5px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #e2e8f0;
+}
+.wf-chip.neg {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+.wf-chip.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.autopsy-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.brain-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.brain-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.brain-hist-row:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.12);
+}
+.brain-hist-row.is-dead {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(136, 19, 55, 0.26);
+}
+.brain-hist-r {
+  font-weight: 700;
+  color: var(--accent-cyan);
+  min-width: 28px;
+}
+.brain-hist-hp {
+  flex: 1 1 auto;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brain-hist-tag {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* Forensic Round Trace Panel */
+.trace-panel {
+  padding: 9px 10px;
+  gap: 7px;
+  overflow: hidden;
+}
+.trace-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.trace-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.trace-round-title {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.trace-scope-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.trace-scope-btn {
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3.5px 6px;
+  cursor: pointer;
+}
+.trace-scope-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+}
+.trace-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.trace-member-select {
+  font-size: 11px;
+  padding: 4px 7px;
+}
+.trace-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.trace-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.78);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.trace-filter-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.trace-filter-chip.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+.trace-filter-chip.chip-death.active,
+.trace-filter-chip.chip-death.has-count {
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+}
+.trace-digest {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.trace-deaths-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.trace-event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.trace-ev-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.78);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.trace-ev-row:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(30, 44, 69, 0.88);
+}
+.trace-ev-row.ev-death {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(136, 19, 55, 0.24);
+}
+.trace-ev-row.ev-schism {
+  border-color: rgba(167, 139, 250, 0.52);
+  background: rgba(76, 29, 149, 0.2);
+}
+.trace-ev-row.ev-color_change {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+.trace-ev-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.ev-badge {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.ev-badge-death, .ev-badge-kill {
+  background: rgba(244, 63, 94, 0.25);
+  color: #fecdd3;
+}
+.ev-badge-attack {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+.ev-badge-offer {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+.ev-badge-offer_land, .ev-badge-colonize {
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+}
+.ev-badge-birth {
+  background: rgba(52, 211, 153, 0.24);
+  color: #6ee7b7;
+}
+.ev-badge-schism {
+  background: rgba(167, 139, 250, 0.25);
+  color: #e9d5ff;
+}
+.ev-badge-color_change {
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+}
+.ev-round-btn {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--accent-cyan);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0.5px 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ev-round-btn:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.16);
+}
+.ev-phase {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--text-muted);
+  text-transform: capitalize;
+}
+.ev-summary {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #e2e8f0;
+}
+.ev-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.ev-actor-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: #f8fafc;
+  text-decoration: underline;
+  text-decoration-color: rgba(148, 163, 184, 0.45);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ev-actor-link:hover {
+  color: #7dd3fc;
+  text-decoration-color: #7dd3fc;
+}
+
+.trace-ledger-details {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.trace-ledger-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  cursor: pointer;
+  list-style: none;
+}
+.trace-ledger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 185px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+.ledger-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.ledger-row:hover {
+  border-color: var(--accent-cyan);
+}
+.ledger-row.is-dead {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(136, 19, 55, 0.22);
+}
+.ledger-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ledger-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.ledger-nums {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.tip-event-note {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #fecdd3;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(136, 19, 55, 0.34);
+  border: 1px solid rgba(244, 63, 94, 0.45);
 }
 
 /* Responsive Adjustments (1280×800 and 1100px viewports — zero clipping!) */

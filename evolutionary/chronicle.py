@@ -163,15 +163,21 @@ def _toroidal_distance(pos_a: Sequence[int], pos_b: Sequence[int], shape: Tuple[
 
 
 class Chronicle:
-    """Deterministic coalition namer, emergent Story Sifter, and 30-round replay ring buffer."""
+    """Deterministic coalition namer, emergent Story Sifter, replay ring buffer, and full round trace."""
 
-    def __init__(self, max_events: int = 80, replay_capacity: int = 30) -> None:
+    def __init__(
+        self,
+        max_events: int = 80,
+        replay_capacity: int = 30,
+        trace_capacity: int = 300,
+    ) -> None:
         self.max_events: int = max(10, int(max_events))
         self.replay_capacity: int = max(1, int(replay_capacity))
+        self.trace_capacity: int = max(10, int(trace_capacity))
         self.reset()
 
     def reset(self) -> None:
-        """Clear all recorded headlines, replay frames, and naming/tracking state."""
+        """Clear all recorded headlines, replay frames, round traces, and naming/tracking state."""
         self._coalition_names: Dict[int, str] = {}
         self._used_names: Dict[str, int] = {}
         self._coalition_meta: Dict[int, Dict[str, Any]] = {}
@@ -179,8 +185,11 @@ class Chronicle:
         self._entries: Deque[Dict[str, Any]] = deque(maxlen=self.max_events)
         self._replay_order: Deque[int] = deque()
         self._replay_frames: Dict[int, bytes] = {}
+        self._trace_order: Deque[int] = deque()
+        self._round_traces: Dict[int, Dict[str, Any]] = {}
 
         self._prev_shares: Dict[int, float] = {}
+        self._prev_tile_shares: Dict[int, float] = {}
         self._risen_empires: Set[int] = set()
         self._prev_population: Optional[int] = None
         self._peak_population: int = 0
@@ -304,6 +313,221 @@ class Chronicle:
         keys = self._replay_frames.keys()
         return [min(keys), max(keys)]
 
+    # ── Structured Per-Round Forensic Trace Archive ──────────────────────────
+
+    def sync_live_events(self, island: Any) -> None:
+        """Refresh the current round's trace with any live god-mode interventions (drops, wall/famine deaths)."""
+        round_num = int(getattr(island, "current_round", 0))
+        raw_events = list(getattr(island, "last_round_events", []) or [])
+        if not raw_events:
+            return
+        existing = self._round_traces.get(round_num)
+        if existing is not None and len(existing.get("events", [])) >= len(raw_events):
+            return
+        all_members = list(getattr(island, "all_members", []))
+        living = list(getattr(island, "current_members", []))
+        living_by_id = {int(m.id): m for m in living}
+
+        def _name(mid: Optional[int]) -> str:
+            if mid is None:
+                return "a neighbor"
+            if mid in living_by_id:
+                return str(living_by_id[mid].name)
+            if 0 <= int(mid) < len(all_members):
+                return str(all_members[int(mid)].name)
+            return f"Creature #{mid}"
+
+        enriched: List[Dict[str, Any]] = []
+        counts: Dict[str, int] = {}
+        deaths: List[Dict[str, Any]] = []
+        for idx_ev, raw_ev in enumerate(raw_events):
+            ev = dict(raw_ev)
+            ev["seq"] = int(ev.get("seq", idx_ev))
+            ev["frame_round"] = round_num
+            ev["round"] = round_num
+            if not ev.get("actor_name") and ev.get("actor_id") is not None:
+                ev["actor_name"] = _name(ev.get("actor_id"))
+            if not ev.get("target_name") and ev.get("target_id") is not None:
+                ev["target_name"] = _name(ev.get("target_id"))
+            etype = str(ev.get("type", "event"))
+            counts[etype] = counts.get(etype, 0) + 1
+            if etype == "death":
+                deaths.append(ev)
+            enriched.append(ev)
+
+        base = dict(existing) if existing is not None else {
+            "round": round_num,
+            "prev_round": max(0, round_num - 1),
+            "population": len(living),
+            "season_multiplier": 1.0,
+            "member_deltas": [],
+        }
+        base["population"] = len(living)
+        base["counts"] = counts
+        base["deaths"] = deaths
+        base["events"] = enriched
+        parts: List[str] = []
+        if deaths:
+            parts.append(f"{len(deaths)} died ({', '.join(str(d.get('actor_name', '?')) for d in deaths[:3])})")
+        if counts.get("birth", 0):
+            parts.append(f"{counts['birth']} born")
+        if counts.get("attack", 0):
+            parts.append(f"{counts['attack']} raids")
+        if counts.get("offer", 0):
+            parts.append(f"{counts['offer']} gifts")
+        base["digest"] = " · ".join(parts) if parts else base.get("digest", "Live intervention")
+        self.record_round_trace(round_num, base)
+
+    def record_round_trace(self, round_num: int, trace: Dict[str, Any]) -> None:
+        """Store a complete per-round forensic trace record in the rolling archive."""
+        r = int(round_num)
+        if r in self._round_traces:
+            self._round_traces[r] = trace
+            return
+        while len(self._trace_order) >= self.trace_capacity:
+            oldest = self._trace_order.popleft()
+            self._round_traces.pop(oldest, None)
+        self._trace_order.append(r)
+        self._round_traces[r] = trace
+
+    def get_round_trace(self, round_num: int) -> Optional[Dict[str, Any]]:
+        """Retrieve the full forensic trace for a completed round, or None if unavailable."""
+        return self._round_traces.get(int(round_num))
+
+    def trace_range(self) -> List[int]:
+        """Return [oldest_round, newest_round] for stored forensic round traces, or []."""
+        if not self._round_traces:
+            return []
+        keys = self._round_traces.keys()
+        return [min(keys), max(keys)]
+
+    def member_events(self, member_id: int, limit: int = 40) -> List[Dict[str, Any]]:
+        """Return the most recent trace events involving `member_id` (newest first)."""
+        mid = int(member_id)
+        cap = max(1, int(limit))
+        matched: List[Dict[str, Any]] = []
+        for r in reversed(self._trace_order):
+            trace = self._round_traces.get(r)
+            if not trace:
+                continue
+            for ev in reversed(trace.get("events", ())):
+                aid = ev.get("actor_id")
+                tid = ev.get("target_id")
+                pids = ev.get("parent_ids") or ()
+                if aid == mid or tid == mid or mid in pids:
+                    matched.append(ev)
+                    if len(matched) >= cap:
+                        return matched
+        return matched
+
+    def query_history(
+        self,
+        *,
+        round_num: Optional[int] = None,
+        from_round: Optional[int] = None,
+        to_round: Optional[int] = None,
+        member_id: Optional[int] = None,
+        types: Optional[Sequence[str]] = None,
+        limit: int = 200,
+    ) -> Dict[str, Any]:
+        """Query either a single round's full forensic trace or a filtered cross-round event feed."""
+        type_set: Optional[Set[str]] = (
+            {str(t).strip().lower() for t in types if str(t).strip()} if types else None
+        )
+        mid_filter = int(member_id) if member_id is not None else None
+
+        def _matches(ev: Dict[str, Any]) -> bool:
+            if type_set is not None and str(ev.get("type", "")).lower() not in type_set:
+                return False
+            if mid_filter is not None:
+                aid = ev.get("actor_id")
+                tid = ev.get("target_id")
+                pids = ev.get("parent_ids") or ()
+                if aid != mid_filter and tid != mid_filter and mid_filter not in pids:
+                    return False
+            return True
+
+        avail_traces = self.trace_range()
+        avail_replay = self.replay_range()
+
+        if round_num is not None:
+            r = int(round_num)
+            trace = self._round_traces.get(r)
+            if trace is None:
+                return {
+                    "mode": "round",
+                    "round": r,
+                    "prev_round": max(0, r - 1),
+                    "found": False,
+                    "digest": "No recorded events for this round." if r == 0 else f"Round {r} trace unavailable.",
+                    "counts": {},
+                    "deaths": [],
+                    "events": [],
+                    "member_deltas": [],
+                    "available_rounds": avail_traces,
+                    "replay_available_rounds": avail_replay,
+                }
+            filtered_events = [ev for ev in trace.get("events", ()) if _matches(ev)]
+            filtered_deltas = trace.get("member_deltas", [])
+            if mid_filter is not None:
+                filtered_deltas = [d for d in filtered_deltas if d.get("id") == mid_filter]
+            return {
+                "mode": "round",
+                "round": r,
+                "prev_round": trace.get("prev_round", max(0, r - 1)),
+                "found": True,
+                "population": trace.get("population", 0),
+                "season_multiplier": trace.get("season_multiplier", 1.0),
+                "digest": trace.get("digest", ""),
+                "counts": dict(trace.get("counts", {})),
+                "deaths": list(trace.get("deaths", [])),
+                "events": filtered_events,
+                "total_round_events": len(trace.get("events", ())),
+                "member_deltas": filtered_deltas,
+                "available_rounds": avail_traces,
+                "replay_available_rounds": avail_replay,
+            }
+
+        cap = max(1, min(1000, int(limit)))
+        events_out: List[Dict[str, Any]] = []
+        round_summaries: List[Dict[str, Any]] = []
+        counts_total: Dict[str, int] = {}
+
+        for r in reversed(self._trace_order):
+            if from_round is not None and r < int(from_round):
+                continue
+            if to_round is not None and r > int(to_round):
+                continue
+            trace = self._round_traces.get(r)
+            if not trace:
+                continue
+            matched_in_round = [ev for ev in trace.get("events", ()) if _matches(ev)]
+            if matched_in_round or (mid_filter is None and type_set is None):
+                round_summaries.append(
+                    {
+                        "round": r,
+                        "digest": trace.get("digest", ""),
+                        "counts": dict(trace.get("counts", {})),
+                        "matched": len(matched_in_round),
+                    }
+                )
+            for ev in reversed(matched_in_round):
+                etype = str(ev.get("type", "event"))
+                counts_total[etype] = counts_total.get(etype, 0) + 1
+                if len(events_out) < cap:
+                    events_out.append(ev)
+
+        return {
+            "mode": "timeline",
+            "member_id": mid_filter,
+            "types": sorted(type_set) if type_set else [],
+            "counts": counts_total,
+            "events": events_out,
+            "rounds": round_summaries[:120],
+            "available_rounds": avail_traces,
+            "replay_available_rounds": avail_replay,
+        }
+
     # ── Chronicle Feed Accessors ─────────────────────────────────────────────
 
     @property
@@ -355,9 +579,14 @@ class Chronicle:
             rgb_to_coalition[tuple(rgb)] = cid
 
         current_shares: Dict[int, float] = {}
+        total_owned_tiles = sum(coalition_tiles.values())
+        current_tile_shares: Dict[int, float] = {}
         for cid, members in coalition_members.items():
             share = len(members) / float(pop) if pop > 0 else 0.0
             current_shares[cid] = share
+            current_tile_shares[cid] = (
+                coalition_tiles[cid] / float(total_owned_tiles) if total_owned_tiles > 0 else 0.0
+            )
             rgb = coalition_rgb[cid]
             cname = self.name_for_coalition(cid, rgb)
             pos = _member_pos(members[0], land)
@@ -377,6 +606,131 @@ class Chronicle:
             if 0 <= mid < len(all_members):
                 return str(all_members[mid].name)
             return f"Creature #{mid}"
+
+        def _coalition_name_safe(cid: Optional[int], rgb_hint: Sequence[Any]) -> str:
+            if cid is None:
+                return default_coalition_name(0, rgb_hint)
+            return self.name_for_coalition(int(cid), rgb_hint)
+
+        # Build & archive the complete structured trace for this round (frame round_num)
+        trace_events: List[Dict[str, Any]] = []
+        event_counts: Dict[str, int] = {}
+        death_summaries: List[Dict[str, Any]] = []
+        for idx_ev, raw_ev in enumerate(events):
+            ev = dict(raw_ev)
+            ev["seq"] = int(ev.get("seq", idx_ev))
+            ev["frame_round"] = round_num
+            ev["round"] = round_num
+            aid = ev.get("actor_id")
+            tid = ev.get("target_id")
+            if not ev.get("actor_name") and aid is not None:
+                ev["actor_name"] = _member_name(int(aid))
+            if not ev.get("target_name") and tid is not None:
+                ev["target_name"] = _member_name(int(tid))
+
+            ev_cid = ev.get("coalition_id")
+            ev_rgb = ev.get("actor_rgb", (180, 180, 180))
+            if ev_cid is not None:
+                ev["coalition_name"] = _coalition_name_safe(int(ev_cid), ev_rgb)
+
+            etype = str(ev.get("type", "event"))
+            if etype in ("color_change", "schism"):
+                old_cid = ev.get("old_coalition_id")
+                new_cid = ev.get("new_coalition_id")
+                old_rgb = ev.get("old_rgb", ev.get("target_rgb", ev_rgb))
+                new_rgb = ev.get("new_rgb", ev_rgb)
+                if old_cid is not None:
+                    ev["old_coalition_name"] = _coalition_name_safe(int(old_cid), old_rgb)
+                if new_cid is not None:
+                    ev["new_coalition_name"] = _coalition_name_safe(int(new_cid), new_rgb)
+                if etype == "color_change" and ev.get("old_coalition_name") and ev.get("new_coalition_name"):
+                    ev["summary"] = (
+                        f"{ev.get('actor_name', 'Creature')} switched from "
+                        f"{ev['old_coalition_name']} to {ev['new_coalition_name']} (trade persuasion)"
+                    )
+                elif etype == "schism" and ev.get("old_coalition_name") and ev.get("new_coalition_name"):
+                    ev["summary"] = (
+                        f"{ev.get('actor_name', 'Creature')} betrayed teammate "
+                        f"{ev.get('target_name', 'neighbor')} in {ev['old_coalition_name']} "
+                        f"and formed {ev['new_coalition_name']}"
+                    )
+
+            if not ev.get("summary"):
+                an = ev.get("actor_name") or _member_name(aid)
+                tn = ev.get("target_name") or _member_name(tid)
+                amt = float(ev.get("amount", 0.0) or 0.0)
+                if etype == "attack":
+                    ev["summary"] = f"{an} raided {tn} (impact {amt:.1f})"
+                elif etype == "offer":
+                    ev["summary"] = f"{an} gifted {amt:.1f} food to {tn}"
+                elif etype == "offer_land":
+                    ev["summary"] = f"{an} shared a tile with {tn}"
+                elif etype == "birth":
+                    ev["summary"] = f"{an} was born (Gen {int(round(amt))})"
+                elif etype == "death":
+                    ev["summary"] = f"{an} died"
+                elif etype == "kill":
+                    ev["summary"] = f"{an} defeated {tn} in combat"
+                elif etype == "colonize":
+                    tpos = ev.get("to_pos") or [0, 0]
+                    ev["summary"] = f"{an} expanded to ({tpos[0]}, {tpos[1]})"
+
+            event_counts[etype] = event_counts.get(etype, 0) + 1
+            if etype == "death":
+                death_summaries.append(ev)
+            trace_events.append(ev)
+
+        raw_ledger = list(getattr(island, "last_round_ledger", []) or [])
+        member_deltas: List[Dict[str, Any]] = []
+        for row in raw_ledger:
+            d = dict(row)
+            rgb_a = d.get("rgb", (180, 180, 180))
+            d["coalition_before_name"] = _coalition_name_safe(d.get("coalition_before"), rgb_a)
+            d["coalition_after_name"] = _coalition_name_safe(d.get("coalition_after"), rgb_a)
+            member_deltas.append(d)
+
+        digest_parts: List[str] = []
+        if death_summaries:
+            names = ", ".join(str(d.get("actor_name", "?")) for d in death_summaries[:3])
+            extra_n = f" +{len(death_summaries) - 3}" if len(death_summaries) > 3 else ""
+            digest_parts.append(f"{len(death_summaries)} died ({names}{extra_n})")
+        if event_counts.get("schism", 0):
+            n_s = event_counts["schism"]
+            digest_parts.append(f"{n_s} betrayal{'s' if n_s != 1 else ''}")
+        if event_counts.get("birth", 0):
+            n_b = event_counts["birth"]
+            digest_parts.append(f"{n_b} born")
+        if event_counts.get("attack", 0):
+            n_a = event_counts["attack"]
+            digest_parts.append(f"{n_a} raid{'s' if n_a != 1 else ''}")
+        if event_counts.get("offer", 0):
+            n_o = event_counts["offer"]
+            digest_parts.append(f"{n_o} gift{'s' if n_o != 1 else ''}")
+        if event_counts.get("color_change", 0):
+            n_c = event_counts["color_change"]
+            digest_parts.append(f"{n_c} team flip{'s' if n_c != 1 else ''}")
+        if event_counts.get("offer_land", 0):
+            n_l = event_counts["offer_land"]
+            digest_parts.append(f"{n_l} land share{'s' if n_l != 1 else ''}")
+        if event_counts.get("colonize", 0):
+            n_x = event_counts["colonize"]
+            digest_parts.append(f"{n_x} expanded")
+
+        ctx_now = getattr(island, "round_context", None) or {}
+        self.record_round_trace(
+            round_num,
+            {
+                "round": round_num,
+                "prev_round": max(0, round_num - 1),
+                "population": pop,
+                "season_multiplier": round(float(ctx_now.get("season_multiplier", 1.0)), 4),
+                "digest": " · ".join(digest_parts) if digest_parts else "Quiet round",
+                "counts": event_counts,
+                "deaths": death_summaries,
+                "events": trace_events,
+                "member_deltas": member_deltas,
+            },
+        )
 
         def _resolve_team_for_target(ev: Dict[str, Any]) -> Tuple[str, List[int]]:
             tid = ev.get("target_id")
@@ -465,6 +819,38 @@ class Chronicle:
             else:
                 detail = f"{actor_name} turned on teammate {target_name} and broke away."
             _emit("schism", headline, detail, pos, actor_id, victim_team, victim_rgb)
+
+        # ── Arc (a2): Notable Death (large landholder, vanished faction, or slain power) ─
+        if death_summaries and len(new_entries) < 3:
+            total_tiles_map = max(1, int(land_shape[0]) * int(land_shape[1]))
+            notable_deaths: List[Tuple[float, Dict[str, Any]]] = []
+            for dev in death_summaries:
+                l_lost = int(dev.get("land_lost", 0) or 0)
+                cid_dead = dev.get("coalition_id")
+                vanished_team = cid_dead is not None and int(cid_dead) not in coalition_members
+                cause = str(dev.get("cause", ""))
+                is_notable = (
+                    l_lost >= max(10, int(round(0.04 * total_tiles_map)))
+                    or (vanished_team and l_lost >= 6)
+                    or (cause == "combat_killed" and l_lost >= 5)
+                )
+                if is_notable:
+                    score = float(l_lost) + (15.0 if vanished_team else 0.0) + (8.0 if cause == "combat_killed" else 0.0)
+                    notable_deaths.append((score, dev))
+            if notable_deaths:
+                notable_deaths.sort(key=lambda item: -item[0])
+                _, top_death = notable_deaths[0]
+                v_id = top_death.get("actor_id")
+                v_name = str(top_death.get("actor_name") or _member_name(v_id))
+                v_rgb = list(_clip_rgb(top_death.get("actor_rgb", (244, 63, 94))))
+                v_cid = top_death.get("coalition_id")
+                v_team = _coalition_name_safe(int(v_cid), v_rgb) if v_cid is not None else "Independent"
+                c_label = str(top_death.get("cause_label") or "fell")
+                l_lost = int(top_death.get("land_lost", 0) or 0)
+                headline = f"{v_name} fell ({c_label}) — {l_lost} tiles vacated!" if l_lost > 0 else f"{v_name} fell ({c_label})!"
+                detail = str(top_death.get("summary") or f"{v_name} died on round {round_num}.")
+                pos = top_death.get("from_pos") or [0, 0]
+                _emit("death", headline, detail, pos, v_id, v_team, v_rgb)
 
         # ── Arc (b): Silk Road (multi-hop open-border trade corridor) ────────
         silk_cooldown_ok = (round_num - self._last_arc_round.get("silk_road", -999)) >= 6
@@ -699,6 +1085,7 @@ class Chronicle:
 
         # Update rolling trackers
         self._prev_shares = current_shares
+        self._prev_tile_shares = current_tile_shares
         self._prev_population = pop
         if pop > self._peak_population:
             self._peak_population = pop

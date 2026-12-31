@@ -105,8 +105,14 @@ def test_overlap_of_relations_scale_invariant_and_parenthesized(pop_size, shape)
     for val in overlaps:
         assert val == pytest.approx(1.0, abs=1e-9)
 
-    # Now test with mixed signed random values (default initialization)
-    island2 = Island(init_member_number=pop_size, land_shape=shape, random_seed=202)
+    # Now test with mixed signed random values (legacy_random initialization)
+    cfg_signed = SimulationConfig(
+        init_member_num=pop_size,
+        land_shape=shape,
+        random_seed=202,
+        init_relation_mode="legacy_random",
+    )
+    island2 = Island(init_member_number=pop_size, land_shape=shape, random_seed=202, config=cfg_signed)
     island2.invalidate_overlap_cache()
     for idx_b in range(1, min(pop_size, 8)):
         a, b = island2.current_members[0], island2.current_members[idx_b]
@@ -1251,3 +1257,312 @@ def test_modern_preset_team_colors_stay_stable_without_map_flashes():
 
     assert float(np.mean(tile_flips)) < 0.12
     assert map_flashes == 0
+
+
+# ── 15. Bounded Food Economy, Incremental Overlap Cache & Cached Centroids ───
+
+
+def test_food_economy_bounds_trade_synergy_and_spoilage():
+    cfg = SimulationConfig(
+        init_member_num=8,
+        land_shape=(8, 8),
+        random_seed=301,
+        trade_synergy=1.25,
+        max_trade_synergy_volume=40.0,
+        max_trade_targets=3,
+        granary_cap=100.0,
+        cargo_spoilage_rate=0.15,
+        decision_threshold=-100.0,
+    )
+    island = Island(8, (8, 8), random_seed=301, config=cfg)
+    giver = island.current_members[0]
+    receivers = island.current_members[1:6]
+    giver.cargo = 5000.0
+    for r in receivers:
+        r.cargo = 0.0
+
+    # Multiple huge offers from one giver in a single round can create at most 40 * (1.25 - 1.0) = 10.0 bonus food
+    total_before = giver.cargo + sum(r.cargo for r in receivers)
+    for r in receivers:
+        island._offer(giver, r, parameter_influence=False, propagate_color=False)
+    total_after = giver.cargo + sum(r.cargo for r in receivers)
+    created = total_after - total_before
+    assert created == pytest.approx(40.0 * 0.25, abs=1e-9)
+
+    # Granary spoilage leaves cargo <= granary_cap untouched and decays surplus gently
+    m_safe = island.current_members[6]
+    m_safe.cargo = 85.0
+    assert m_safe.spoil_surplus(safe_cap=100.0, rate=0.15) == pytest.approx(0.0)
+    assert m_safe.cargo == pytest.approx(85.0)
+
+    m_rich = island.current_members[7]
+    m_rich.cargo = 300.0
+    lost = m_rich.spoil_surplus(safe_cap=100.0, rate=0.15)
+    assert lost == pytest.approx(30.0)
+    assert m_rich.cargo == pytest.approx(270.0)
+
+    # Parental birth transfers strictly conserve food (no trade synergy printed on birth)
+    p1, p2 = island.current_members[0], island.current_members[1]
+    _make_repro_ready_parents(island, p1, p2)
+    p1.cargo, p2.cargo = 500.0, 500.0
+    p1.vitality, p2.vitality = 90.0, 90.0
+    pool_before = p1.cargo + p2.cargo + p1.vitality + p2.vitality
+    child = island._bear(p1, p2)
+    pool_after = p1.cargo + p2.cargo + p1.vitality + p2.vitality + child.cargo + child.vitality
+    assert pool_after == pytest.approx(pool_before, abs=1e-9)
+
+    # Long modern preset run never hyperinflates into tens of thousands or millions of food
+    eng = Engine(config=SimulationConfig.preset("modern", random_seed=42))
+    peak_cargo = 0.0
+    for _ in range(120):
+        if eng.island.current_member_num <= 1:
+            break
+        eng.step()
+        peak_cargo = max(peak_cargo, max(m.cargo for m in eng.island.current_members))
+    med_cargo = float(np.median([m.cargo for m in eng.island.current_members]))
+    assert med_cargo < 500.0
+    assert peak_cargo < 3000.0
+
+
+def test_incremental_overlap_cache_matches_exact_oracle_across_rounds():
+    from shared.island import _compute_l1_hellinger_overlap_matrix
+
+    cfg = SimulationConfig.preset("modern", init_member_num=18, land_shape=(12, 12), random_seed=302)
+    eng = Engine(config=cfg)
+    isl = eng.island
+
+    for _ in range(25):
+        if isl.current_member_num <= 2:
+            break
+        eng.step()
+        isl.refresh_overlap_cache()
+        assert isl._overlap_cache is not None
+        for key, mat in isl.relationship_dict.items():
+            exact = _compute_l1_hellinger_overlap_matrix(mat)
+            assert np.allclose(isl._overlap_cache[key], exact, atol=1e-9)
+
+
+def test_cached_center_of_land_matches_exact_and_invalidates():
+    island = Island(init_member_number=2, land_shape=(10, 12), random_seed=303)
+    m = island.current_members[0]
+    for loc in list(m.owned_land):
+        island._discard_land(m, loc)
+
+    tiles = [(0, 0), (0, 1), (9, 11), (1, 0), (0, 11), (2, 1)]
+    for loc in tiles:
+        if island.land[loc] is not None:
+            island._discard_land(island.land[loc], loc)
+        island._acquire_land(m, loc)
+
+    def _brute_center(member, land):
+        best_idx = 0
+        best_sum = float("inf")
+        for i, a in enumerate(member.owned_land):
+            s = sum(land.distance(a, b) ** 2 for b in member.owned_land)
+            if s < best_sum:
+                best_sum = s
+                best_idx = i
+        return np.array(member.owned_land[best_idx])
+
+    c1 = m.center_of_land(island.land)
+    assert np.array_equal(c1, _brute_center(m, island.land))
+    # Repeated call uses cache cleanly and returns a defensive copy
+    c1[0] = 999
+    assert np.array_equal(m.center_of_land(island.land), _brute_center(m, island.land))
+
+    # Adding/removing tiles invalidates the cached centroid automatically
+    island._discard_land(m, (0, 0))
+    island._acquire_land(m, (5, 6))
+    island._acquire_land(m, (5, 7))
+    island._acquire_land(m, (6, 6))
+    assert np.array_equal(m.center_of_land(island.land), _brute_center(m, island.land))
+
+
+# ── 16. Post-Audit v2 Initial Conditions & Engine Bug Fixes (F-01..F-06) ─────
+
+
+def test_organic_zero_initial_relationships_and_balanced_demographics():
+    cfg = SimulationConfig(init_member_num=24, land_shape=(16, 16), random_seed=401)
+    island = Island(cfg.init_member_num, cfg.land_shape, random_seed=cfg.random_seed, config=cfg)
+
+    for key, mat in island.relationship_dict.items():
+        off_diag = mat[~np.eye(mat.shape[0], dtype=bool)]
+        assert np.all(off_diag == 0.0), f"Expected zero organic init for {key}"
+        assert np.all(np.isnan(np.diag(mat)))
+
+    for m in island.current_members:
+        assert Member._BALANCED_INIT_MIN_AGE <= m.age <= Member._BALANCED_INIT_MAX_AGE
+        assert Member._BALANCED_INIT_MIN_VIT <= m.vitality <= Member._BALANCED_INIT_MAX_VIT
+        assert Member._BALANCED_INIT_MIN_CARGO <= m.cargo <= Member._BALANCED_INIT_MAX_CARGO
+
+    # Legacy switches remain preserved via `classic` preset
+    cfg_classic = SimulationConfig.preset("classic", init_member_num=20, land_shape=(12, 12), random_seed=401)
+    isl_classic = Island(cfg_classic.init_member_num, cfg_classic.land_shape, random_seed=401, config=cfg_classic)
+    off_v = isl_classic.relationship_dict["victim"][~np.eye(20, dtype=bool)]
+    assert np.any(off_v < 0.0) and np.any(off_v > 0.0)
+
+
+def test_recover_before_upkeep_saves_food_rich_survivor_and_preserves_old_age():
+    cfg = SimulationConfig(
+        init_member_num=4,
+        land_shape=(8, 8),
+        random_seed=402,
+        recover_before_upkeep=True,
+        cargo_spoilage_rate=0.0,
+    )
+    island = Island(4, (8, 8), random_seed=402, config=cfg)
+    m_fed, m_empty, m_elder, _ = island.current_members
+
+    # 1. Wounded agent holding ample food heals before upkeep and survives
+    m_fed.age = 30
+    m_fed.vitality = 8.0
+    m_fed.cargo = 80.0
+
+    # 2. Wounded agent with zero food still dies of upkeep
+    m_empty.age = 30
+    m_empty.vitality = 8.0
+    m_empty.cargo = 0.0
+
+    # 3. Age-99 elder with huge cargo STILL dies of old age (cannot exceed MAX_VITALITY=100)
+    m_elder.age = Member._MAX_AGE
+    m_elder.vitality = 100.0
+    m_elder.cargo = 500.0
+
+    island.consume()
+    assert m_fed in island.current_members and m_fed.vitality > 50.0
+    assert m_empty not in island.current_members and m_empty.autopsy()
+    assert m_elder not in island.current_members and m_elder.autopsy()
+    assert m_elder.death_record is not None and m_elder.death_record["cause"] == "old_age"
+
+    # Legacy switch recover_before_upkeep=False reproduces old lethality
+    cfg_leg = SimulationConfig(
+        init_member_num=2,
+        land_shape=(6, 6),
+        random_seed=403,
+        recover_before_upkeep=False,
+    )
+    isl_leg = Island(2, (6, 6), random_seed=403, config=cfg_leg)
+    m_leg = isl_leg.current_members[0]
+    m_leg.age = 30
+    m_leg.vitality = 8.0
+    m_leg.cargo = 80.0
+    isl_leg.consume()
+    assert m_leg not in isl_leg.current_members
+
+
+def test_exact_same_color_and_unbiased_birth_color_inheritance():
+    cfg = SimulationConfig(init_member_num=12, land_shape=(12, 12), random_seed=404, color_visible=True)
+    island = Island(12, (12, 12), random_seed=404, config=cfg)
+    a, b = island.current_members[0], island.current_members[1]
+    a._current_color = np.array([240, 30, 30], dtype=int)
+    b._current_color = np.array([30, 230, 50], dtype=int)
+    assert a._generate_decision_inputs(b, island)["same_color"] == pytest.approx(0.0)
+    b._current_color = a._current_color.copy()
+    assert a._generate_decision_inputs(b, island)["same_color"] == pytest.approx(1.0)
+
+    # Legacy RGB similarity opt-in still returns positive partial similarity for distinct colors
+    island.config.color_similarity_mode = "legacy_rgb"
+    b._current_color = np.array([30, 230, 50], dtype=int)
+    assert island.current_members[0]._generate_decision_inputs(b, island)["same_color"] > 0.25
+
+    # Unbiased 50/50 parental color inheritance even when coalition sizes are 10 vs 1
+    cfg_birth = SimulationConfig(
+        init_member_num=12,
+        land_shape=(24, 24),
+        random_seed=405,
+        birth_color_mode="random_parent",
+    )
+    isl_b = Island(12, (24, 24), random_seed=405, config=cfg_birth)
+    big_rgb = np.array([230, 40, 40], dtype=int)
+    small_rgb = np.array([40, 80, 230], dtype=int)
+    for m in isl_b.current_members[:11]:
+        m._current_color = big_rgb.copy()
+        m.coalition_id = 100
+    p_big = isl_b.current_members[0]
+    p_small = isl_b.current_members[11]
+    p_small._current_color = small_rgb.copy()
+    p_small.coalition_id = 200
+
+    big_picks = 0
+    n_trials = 60
+    for _ in range(n_trials):
+        _make_repro_ready_parents(isl_b, p_big, p_small)
+        child = isl_b._bear(p_big, p_small)
+        if child.coalition_id == 100:
+            big_picks += 1
+        isl_b.declare_dead(child)
+    assert 18 <= big_picks <= 42, f"Expected ~50/50 birth color split, got {big_picks}/{n_trials}"
+
+
+def test_expand_never_contaminates_clear_learning_and_round1_identity():
+    # 1. Round-1 identical behavior across none / baldwin / lamarckian when learning_heuristics=False
+    for seed in (10, 11, 12):
+        outs = {}
+        for mode in ("none", "baldwin", "lamarckian"):
+            cfg = SimulationConfig.preset("modern", init_member_num=20, land_shape=(16, 16), random_seed=seed, learning_mode=mode)
+            eng = Engine(config=cfg)
+            s = eng.step()
+            outs[mode] = (s["population"], round(s["attack_total"], 8), round(s["benefit_total"], 8))
+        assert outs["none"] == outs["baldwin"] == outs["lamarckian"]
+
+    # 2. _expand and immediate_conquest log under "expand" and NEVER train learned_params["clear"]
+    cfg_l = SimulationConfig(
+        init_member_num=4,
+        land_shape=(8, 8),
+        random_seed=406,
+        learning_mode="baldwin",
+        free_genome_bounds=True,
+        decision_threshold=100.0,  # prevent real passage clearances
+    )
+    isl = Island(4, (8, 8), random_seed=406, config=cfg_l)
+    actor = isl.current_members[0]
+    isl.get_neighbors()
+    assert actor.current_clear_list == []
+    assert len(actor.current_empty_loc_list) > 0
+    isl._expand(actor)
+    assert (actor.id, -1) in isl.round_action_dict["expand"]
+    assert (actor.id, -1) not in isl.round_action_dict["clear"]
+    # Force a large negative reward and run learning update
+    actor.vitality = max(1.0, actor.vitality - 30.0)
+    isl._update_member_learning_and_memory()
+    assert np.allclose(actor.learned_params["clear"], 0.0, atol=1e-12)
+    assert actor.last_round_actions["expand"] == 1
+
+
+def test_incremental_overlap_cache_append_drop_exact_parity_and_dedup_neighbors():
+    import shared.island as si
+    from shared.island import _compute_l1_hellinger_overlap_matrix
+
+    cfg = SimulationConfig.preset("modern", init_member_num=28, land_shape=(20, 20), random_seed=407)
+    eng = Engine(config=cfg)
+    isl = eng.island
+
+    rebuilds = [0]
+    orig_build = si._build_l1_hellinger_overlap_state
+
+    def _counted(rel):
+        rebuilds[0] += 1
+        return orig_build(rel)
+
+    si._build_l1_hellinger_overlap_state = _counted
+    max_err = 0.0
+    try:
+        for _ in range(45):
+            if isl.current_member_num <= 2:
+                break
+            eng.step()
+            # Verify neighbor_blocked_list has unique target_ids and zero overlap with self_blocked
+            for m in isl.current_members:
+                nb_targets = [tgt for _, tgt in m.current_neighbor_blocked_list]
+                assert len(nb_targets) == len(set(nb_targets))
+                assert set(nb_targets).isdisjoint(set(m.current_self_blocked_list))
+            isl.refresh_overlap_cache()
+            for key, mat in isl.relationship_dict.items():
+                exact = orig_build(mat)["overlap"]
+                max_err = max(max_err, float(np.max(np.abs(isl._overlap_cache[key] - exact))))
+    finally:
+        si._build_l1_hellinger_overlap_state = orig_build
+
+    assert max_err < 1e-8, f"Incremental overlap cache drift too high: {max_err}"
+    # Far fewer full rebuilds than 3 * 45 = 135 (let alone old ~300+ per-birth/death rebuilds)
+    assert rebuilds[0] < 30, f"Too many full overlap rebuilds: {rebuilds[0]}"

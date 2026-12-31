@@ -21,6 +21,27 @@ class Land(SharedLand):
         island: "Island",
         backend: Optional[str] = None,
     ) -> bool:
+        fast_ctx = getattr(island, "_clear_fast_ctx", None)
+        if fast_ctx is not None and (backend is None or backend == "inner product"):
+            hi = member_to_pass.surviver_id
+            ti = traveler.surviver_id
+            if hi is not None and ti is not None:
+                score = (
+                    float(fast_ctx["static_scores"][hi, ti])
+                    + float(fast_ctx["w4"][hi]) * float(fast_ctx["nb_feat"][hi])
+                    + float(fast_ctx["w9"][hi]) * float(fast_ctx["nb_feat"][ti])
+                )
+                allowed = score > fast_ctx["threshold"]
+                if allowed:
+                    if fast_ctx["record_inputs"]:
+                        member_to_pass.decision("clear", traveler, island, backend=backend)
+                    elif hasattr(island, "round_action_dict") and "clear" in island.round_action_dict:
+                        island._record_actions("clear", member_to_pass, traveler, 1.0)
+                        return True
+                    if hasattr(island, "round_action_dict") and "clear" in island.round_action_dict:
+                        island._record_actions("clear", member_to_pass, traveler, 1.0)
+                return allowed
+
         allowed = member_to_pass.decision("clear", traveler, island, backend=backend)
         if allowed and hasattr(island, "round_action_dict") and "clear" in island.round_action_dict:
             island._record_actions("clear", member_to_pass, traveler, 1.0)

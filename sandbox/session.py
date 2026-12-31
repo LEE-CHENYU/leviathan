@@ -16,6 +16,7 @@ from evolutionary.member import Member
 from evolutionary.snapshot import (
     _extract_laws,
     build_frame_metadata,
+    build_member_roster,
     inspect_member as snapshot_inspect_member,
     pack_binary_frame,
 )
@@ -226,7 +227,7 @@ class SandboxSession:
         self.preset_name: str = str(preset or "modern")
         self.active_chapter: Optional[str] = None
 
-        self.chronicle = Chronicle(max_events=80, replay_capacity=30)
+        self.chronicle = Chronicle(max_events=160, replay_capacity=120, trace_capacity=300)
         self.multiverse = MultiverseRunner()
         self._freezer: Dict[str, Dict[str, Any]] = {}
         self._freezer_counter: int = 0
@@ -582,6 +583,7 @@ class SandboxSession:
                 radius=float(radius),
                 archetype=archetype,
             )
+            self.chronicle.sync_live_events(self.engine.island)
             self._record_current_frame()
             if isinstance(res, dict):
                 out = dict(res)
@@ -596,6 +598,32 @@ class SandboxSession:
     def inspect_member(self, member_id: int) -> Dict[str, Any]:
         with self.lock:
             return snapshot_inspect_member(self.engine.island, int(member_id), chronicle=self.chronicle)
+
+    def get_history(
+        self,
+        *,
+        round_num: Optional[int] = None,
+        from_round: Optional[int] = None,
+        to_round: Optional[int] = None,
+        member_id: Optional[int] = None,
+        types: Optional[Sequence[str]] = None,
+        limit: int = 200,
+    ) -> Dict[str, Any]:
+        """Return structured forensic history for a single round or filtered cross-round timeline."""
+        with self.lock:
+            return self.chronicle.query_history(
+                round_num=round_num,
+                from_round=from_round,
+                to_round=to_round,
+                member_id=member_id,
+                types=types,
+                limit=limit,
+            )
+
+    def get_member_roster(self) -> List[Dict[str, Any]]:
+        """Return all living and deceased creatures with status, upkeep, and death summaries."""
+        with self.lock:
+            return build_member_roster(self.engine.island, chronicle=self.chronicle)
 
     def splice_member_gene(
         self,
@@ -697,6 +725,7 @@ class SandboxSession:
             member = self.engine.island.drop_specimen(spec, int(r), int(c))
             if member is None:
                 raise RuntimeError("Could not drop specimen onto the grid")
+            self.chronicle.sync_live_events(self.engine.island)
             self._record_current_frame()
             return {
                 "ok": True,

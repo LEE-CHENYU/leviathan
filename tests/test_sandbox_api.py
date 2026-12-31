@@ -519,3 +519,189 @@ def test_stalled_second_ws_client_cannot_block_pause():
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+
+
+# ── Forensic Round Trace, Autopsy, and Member Roster ─────────────────────────
+
+
+def test_history_and_members_endpoints_and_inspector_trace(client: TestClient):
+    for _ in range(4):
+        assert client.post("/api/control", json={"cmd": "step"}).status_code == 200
+
+    # Single-round trace query
+    r_hist = client.get("/api/history?round=4")
+    assert r_hist.status_code == 200
+    h = r_hist.json()
+    assert h["mode"] == "round"
+    assert h["round"] == 4
+    assert h["found"] is True
+    assert isinstance(h["events"], list)
+    assert isinstance(h["member_deltas"], list) and len(h["member_deltas"]) > 0
+    assert "counts" in h and "digest" in h
+    assert h["available_rounds"][-1] == 4
+
+    # Cross-round timeline query
+    r_all = client.get("/api/history?limit=100")
+    assert r_all.status_code == 200
+    tl = r_all.json()
+    assert tl["mode"] == "timeline"
+    assert isinstance(tl["events"], list)
+    assert isinstance(tl["rounds"], list) and len(tl["rounds"]) >= 4
+
+    # Member roster lists living and deceased members
+    r_roster = client.get("/api/members")
+    assert r_roster.status_code == 200
+    roster = r_roster.json()["members"]
+    assert len(roster) >= 12
+    sample_id = roster[0]["id"]
+
+    # Member-filtered history + enriched Glass Brain fields
+    r_mhist = client.get(f"/api/history?member_id={sample_id}&limit=50")
+    assert r_mhist.status_code == 200
+    for ev in r_mhist.json()["events"]:
+        pids = ev.get("parent_ids") or []
+        assert sample_id in (ev.get("actor_id"), ev.get("target_id")) or sample_id in pids
+
+    r_ins = client.get(f"/api/inspect/{sample_id}")
+    assert r_ins.status_code == 200
+    ins = r_ins.json()
+    assert "upkeep_per_round" in ins
+    assert "combat_margin" in ins
+    assert "death_record" in ins
+    assert isinstance(ins["round_history"], list) and len(ins["round_history"]) >= 1
+    assert isinstance(ins["recent_events"], list)
+
+
+def test_deterministic_upkeep_after_combat_autopsy_and_chronicle():
+    """Verify forensic autopsy, Chronicle death headline, and roster for an upkeep-after-combat death."""
+    cfg = SimulationConfig.preset("modern", random_seed=42)
+    app = create_app(config=cfg, auto_play=False)
+    with TestClient(app) as tc:
+        assert tc.post("/api/control", json={"cmd": "step", "steps": 40}).status_code == 200
+
+        # Find a deterministic multi-attacker upkeep_after_combat death from the forensic timeline
+        tl = tc.get("/api/history?types=death&limit=200").json()
+        state = tc.get("/api/state").json()
+        chronicle_death_headlines = [
+            c["headline"] for c in state["metadata"]["chronicle"] if c["kind"] == "death"
+        ]
+        target_death = next(
+            (
+                ev
+                for ev in tl["events"]
+                if ev.get("cause") == "upkeep_after_combat"
+                and len(ev.get("attackers") or []) >= 2
+                and (ev.get("land_lost") or 0) >= 6
+                and any(str(ev.get("actor_name")) in h for h in chronicle_death_headlines)
+            ),
+            None,
+        )
+        if target_death is None:
+            target_death = next(
+                (
+                    ev
+                    for ev in tl["events"]
+                    if ev.get("cause") == "upkeep_after_combat"
+                    and len(ev.get("attackers") or []) >= 1
+                    and any(str(ev.get("actor_name")) in h for h in chronicle_death_headlines)
+                ),
+                None,
+            )
+        assert target_death is not None, "Expected at least one notable upkeep_after_combat death in first 40 rounds"
+        death_round = int(target_death["round"])
+        victim_id = int(target_death["actor_id"])
+        victim_name = str(target_death["actor_name"])
+
+        # Round trace captures the death with exact cause, upkeep, and attacker breakdown
+        hist = tc.get(f"/api/history?round={death_round}").json()
+        assert hist["found"] is True
+        matched_deaths = [d for d in hist["deaths"] if d["actor_id"] == victim_id]
+        assert len(matched_deaths) == 1
+        death_ev = matched_deaths[0]
+        assert death_ev["cause"] == "upkeep_after_combat"
+        assert death_ev["land_lost"] >= 6
+        assert death_ev["upkeep"] >= 15.0
+        assert death_ev["cargo_left"] < 2000.0
+        assert len(death_ev["attackers"]) >= 1
+
+        # Glass Brain autopsy matches and preserves recent round history
+        ins = tc.get(f"/api/inspect/{victim_id}").json()
+        assert ins["alive"] is False
+        assert ins["death_record"]["round"] == death_round
+        assert ins["death_record"]["cause"] == "upkeep_after_combat"
+        assert ins["round_history"][0]["round"] == death_round
+        assert ins["round_history"][0]["died"] is True
+
+        # Chronicle emitted a notable death headline for this creature
+        assert any(
+            victim_name in h for h in chronicle_death_headlines
+        )
+
+        # Deceased member appears in /api/members roster
+        roster = tc.get("/api/members").json()["members"]
+        victim_row = [m for m in roster if m["id"] == victim_id][0]
+        assert victim_row["alive"] is False
+        assert victim_row["death_round"] == death_round
+        assert victim_row["death_cause"] == "upkeep_after_combat"
+
+
+def test_frame_events_capped_while_preserving_high_signal_events(client: TestClient):
+    """LVF1 binary frames cap routine offer spam while preserving deaths, schisms, and total count."""
+    session = client.app.state.session
+    island = session.engine.island
+    synthetic = [
+        {
+            "type": "offer",
+            "round": 1,
+            "actor_id": 0,
+            "target_id": 1,
+            "from_pos": [0, 0],
+            "to_pos": [1, 1],
+            "amount": float(i + 1),
+            "actor_rgb": [200, 100, 50],
+            "target_rgb": [50, 100, 200],
+            "same_color": False,
+            "coalition_id": 0,
+        }
+        for i in range(600)
+    ]
+    synthetic.append(
+        {
+            "type": "death",
+            "round": 1,
+            "actor_id": 2,
+            "target_id": None,
+            "from_pos": [2, 2],
+            "to_pos": [2, 2],
+            "amount": 0.0,
+            "actor_rgb": [200, 50, 50],
+            "target_rgb": [200, 50, 50],
+            "same_color": False,
+            "coalition_id": 2,
+        }
+    )
+    synthetic.append(
+        {
+            "type": "schism",
+            "round": 1,
+            "actor_id": 3,
+            "target_id": 4,
+            "from_pos": [3, 3],
+            "to_pos": [4, 4],
+            "amount": 10.0,
+            "actor_rgb": [180, 50, 220],
+            "target_rgb": [50, 200, 100],
+            "same_color": True,
+            "coalition_id": 3,
+        }
+    )
+    island.last_round_events = synthetic
+    session._invalidate_cache()
+
+    frame = _assert_valid_lvf1(client.get("/api/frame.bin").content)
+    meta = frame["metadata"]
+    assert meta["total_round_events"] == 602
+    assert len(meta["events"]) <= 240
+    types_present = {ev["type"] for ev in meta["events"]}
+    assert "death" in types_present
+    assert "schism" in types_present

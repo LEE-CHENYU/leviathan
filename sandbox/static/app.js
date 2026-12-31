@@ -134,10 +134,34 @@ const EVENT_PLAIN_LABELS = {
   attack: 'Raid clash',
   offer: 'Food gift',
   offer_land: 'Land shared',
+  colonize: 'Land claimed',
+  color_change: 'Team switch',
   schism: 'Team schism (betrayal!)',
   birth: 'New creature born',
   kill: 'Defeated in raid',
   death: 'Creature died',
+};
+
+const TRACE_FILTER_SPECS = [
+  { id: 'all', label: 'All', types: null },
+  { id: 'death', label: 'Deaths', types: ['death', 'kill'] },
+  { id: 'attack', label: 'Raids', types: ['attack'] },
+  { id: 'offer', label: 'Gifts', types: ['offer'] },
+  { id: 'team', label: 'Teams', types: ['schism', 'color_change'] },
+  { id: 'land', label: 'Land', types: ['offer_land', 'colonize'] },
+  { id: 'birth', label: 'Births', types: ['birth'] },
+];
+
+const EVENT_BADGE_LABELS = {
+  death: 'Death',
+  kill: 'Slain',
+  attack: 'Raid',
+  offer: 'Gift',
+  offer_land: 'Land Gift',
+  colonize: 'Expand',
+  birth: 'Birth',
+  schism: 'Betrayal',
+  color_change: 'Team Flip',
 };
 
 const LENS_ALIASES = {
@@ -303,6 +327,19 @@ class SandboxApp {
     this.selectedDecisionTab = 'attack';
     this.lastInspectRefreshRound = -1;
     this.freezer = [];
+
+    // Right-sidebar & Forensic Round Trace state
+    this.rightTab = 'inspector'; // inspector | trace
+    this.traceScope = 'round'; // round | all
+    this.traceFilter = 'all';
+    this.traceMemberId = null;
+    this.traceData = null;
+    this.traceEventsRendered = [];
+    this.traceBounds = null;
+    this.traceFetchSeq = 0;
+    this.lastTraceRefreshRound = -1;
+    this.memberRoster = [];
+    this.lastRosterRefreshRound = -1;
 
     // Guided Tour state
     this.tourChapters = DEFAULT_TOUR_CHAPTERS.slice();
@@ -794,8 +831,27 @@ class SandboxApp {
     }
     if (!isReplay) {
       this._renderChronicle(meta.chronicle || []);
+      if (Array.isArray(meta.trace_available_rounds) && meta.trace_available_rounds.length > 0) {
+        this.traceBounds = {
+          min: Math.min(...meta.trace_available_rounds),
+          max: Math.max(...meta.trace_available_rounds),
+        };
+      }
     }
     this._updateReplaySlider(meta.replay_available_rounds, frame.round, { isReplay });
+    this._updateTraceIndicators(frame);
+
+    // Keep Round Trace panel synchronized with live / replay frame
+    if (this.rightTab === 'trace') {
+      const shouldRefresh =
+        isReplay ||
+        this.paused ||
+        Math.abs(frame.round - this.lastTraceRefreshRound) >= 2;
+      if (shouldRefresh && frame.round !== this.lastTraceRefreshRound) {
+        this.lastTraceRefreshRound = frame.round;
+        this.refreshTrace();
+      }
+    }
 
     // Keep hover tooltip fresh while simulation advances under cursor
     if (this.lastHoverPointer && !$('mapTooltip')?.classList.contains('hidden')) {
@@ -830,7 +886,16 @@ class SandboxApp {
     this.lastLegendSig = '';
     this.lastEmpiresSig = '';
     this.replayBounds = null;
+    this.traceBounds = null;
+    this.traceData = null;
+    this.traceMemberId = null;
+    this.memberRoster = [];
+    this.lastTraceRefreshRound = -1;
+    this.lastRosterRefreshRound = -1;
     this.replayFrameCache.clear();
+    if (this.rightTab === 'trace') {
+      this.refreshTrace({ refreshRoster: true });
+    }
   }
 
   /* ============================ UI Binding ============================ */
@@ -1000,7 +1065,7 @@ class SandboxApp {
       $('mapTooltip').classList.add('hidden');
     });
 
-    // Replay Controls
+    // Replay & Trace Controls
     $('replaySlider').addEventListener('input', (e) => {
       const targetRound = Number(e.target.value);
       if (this.isReplayMode && this.replayBounds && targetRound >= this.replayBounds.max) {
@@ -1009,12 +1074,43 @@ class SandboxApp {
       }
       this.seekReplay(targetRound);
     });
+    $('btnReplayPrev')?.addEventListener('click', () => this.stepReplay(-1));
+    $('btnReplayNext')?.addEventListener('click', () => this.stepReplay(1));
     $('btnReturnLive').addEventListener('click', () => this.exitReplayMode(true));
     $('btnReplayLive').addEventListener('click', () => this.exitReplayMode(true));
+    $('btnOpenTrace')?.addEventListener('click', () => this.openTrace({ scope: 'round' }));
+    $('btnReplayOpenTrace')?.addEventListener('click', () => this.openTrace({ scope: 'round' }));
+
+    // Right Sidebar Tabs & Round Trace Controls
+    $('rightTabInspector')?.addEventListener('click', () => this._setRightTab('inspector'));
+    $('rightTabTrace')?.addEventListener('click', () => this._setRightTab('trace'));
+    $('btnTracePrev')?.addEventListener('click', () => this.stepReplay(-1));
+    $('btnTraceNext')?.addEventListener('click', () => this.stepReplay(1));
+    $('btnTraceLive')?.addEventListener('click', () => this.exitReplayMode(true));
+    $('traceScopeRound')?.addEventListener('click', () => {
+      this.traceScope = 'round';
+      this._syncTraceScopeButtons();
+      this.refreshTrace();
+    });
+    $('traceScopeAll')?.addEventListener('click', () => {
+      this.traceScope = 'all';
+      this._syncTraceScopeButtons();
+      this.refreshTrace();
+    });
+    $('traceMemberSelect')?.addEventListener('change', (e) => {
+      const raw = e.target.value;
+      this.traceMemberId = raw === '' ? null : Number(raw);
+      this.refreshTrace();
+    });
 
     // Glass Brain Controls
     $('btnClearInspect').addEventListener('click', () => this.clearInspector());
     $('btnFreezeSpecimen').addEventListener('click', () => this.freezeCurrentSpecimen());
+    $('btnBrainTrace')?.addEventListener('click', () => {
+      if (this.selectedMemberId !== null) {
+        this.openTrace({ scope: 'all', memberId: this.selectedMemberId });
+      }
+    });
     $('btnInspectTopCreature')?.addEventListener('click', () => this.inspectTopCreature());
 
     // Specimen Freezer Arena
@@ -1085,6 +1181,14 @@ class SandboxApp {
       this.setLens('genes');
     } else if (e.key === '5') {
       this.setLens('heat');
+    } else if (e.key === '[' || (e.key === 'ArrowLeft' && (this.paused || this.isReplayMode))) {
+      e.preventDefault();
+      this.stepReplay(-1);
+    } else if (e.key === ']' || (e.key === 'ArrowRight' && (this.paused || this.isReplayMode))) {
+      e.preventDefault();
+      this.stepReplay(1);
+    } else if (e.key === 't' || e.key === 'T') {
+      this._setRightTab(this.rightTab === 'trace' ? 'inspector' : 'trace');
     } else if (e.key === 'Escape') {
       this.setBrush('inspect');
       if (this.isReplayMode) this.exitReplayMode(true);
@@ -1630,8 +1734,13 @@ class SandboxApp {
     // Right-click always inspects without accidentally painting
     if (e.button === 2) {
       const ag = this.renderer.getAgentAt(tile.r, tile.c);
+      const deathEv = ag ? null : this.renderer.getDeathAt?.(tile.r, tile.c);
       if (ag) {
+        this._setRightTab('inspector');
         this.inspectMember(ag.id);
+      } else if (deathEv && typeof deathEv.actor_id === 'number') {
+        this._setRightTab('inspector');
+        this.inspectMember(deathEv.actor_id);
       } else {
         this.clearInspector();
       }
@@ -1642,8 +1751,13 @@ class SandboxApp {
 
     if (this.activeBrush === 'inspect') {
       const ag = this.renderer.getAgentAt(tile.r, tile.c);
+      const deathEv = ag ? null : this.renderer.getDeathAt?.(tile.r, tile.c);
       if (ag) {
+        this._setRightTab('inspector');
         this.inspectMember(ag.id);
+      } else if (deathEv && typeof deathEv.actor_id === 'number') {
+        this._setRightTab('inspector');
+        this.inspectMember(deathEv.actor_id);
       } else {
         this.clearInspector();
       }
@@ -1686,9 +1800,10 @@ class SandboxApp {
     this.lastHoverPointer = { clientX: e.clientX, clientY: e.clientY };
 
     const ag = this.renderer.getAgentAt(tile.r, tile.c);
+    const deathEv = ag ? null : this.renderer.getDeathAt?.(tile.r, tile.c);
     this.renderer.setHoveredAgent(ag ? ag.id : null);
     if (canvas && this.activeBrush === 'inspect') {
-      canvas.style.cursor = ag ? 'pointer' : '';
+      canvas.style.cursor = ag || deathEv ? 'pointer' : '';
     }
 
     this._updateMapTooltip(e, tile);
@@ -1788,6 +1903,12 @@ class SandboxApp {
       if (cargoVal !== undefined && Number.isFinite(Number(cargoVal))) {
         metrics.push(`<span class="tip-metric">Food <strong>${Math.round(Number(cargoVal))}</strong></span>`);
       }
+      if (Number.isFinite(Number(ag.age))) {
+        metrics.push(`<span class="tip-metric">Age <strong>${Math.round(Number(ag.age))}</strong></span>`);
+      }
+      if (Number.isFinite(Number(ag.upkeep)) && Number(ag.upkeep) >= 20) {
+        metrics.push(`<span class="tip-metric" style="color:#fde68a">Upkeep <strong>-${Number(ag.upkeep).toFixed(0)}/r</strong></span>`);
+      }
       const allySet = this.openBorderAllies.get(ag.id);
       const allyCount = allySet ? allySet.size : 0;
       if (allyCount > 0) {
@@ -1796,6 +1917,12 @@ class SandboxApp {
         );
       }
       metrics.push(`<span class="tip-metric">Soil <strong>${fert}×</strong></span>`);
+
+      const tileEvs = this.recentTileEvents.get(`${tile.r},${tile.c}`) || [];
+      const notableTileEv = tileEvs.find((ev) => ev.type !== 'colonize') || tileEvs[0];
+      const tileEvHtml = notableTileEv?.summary
+        ? `<div class="tip-lens-note" style="color:#fde68a">This round: ${esc(notableTileEv.summary)}</div>`
+        : '';
 
       // Lens-specific plain-English explanation for THIS tile
       let lensNote = info?.lensNote || '';
@@ -1849,6 +1976,7 @@ class SandboxApp {
         </div>
         <div class="tip-sub">${esc(subText)}</div>
         <div class="tip-metrics tabular">${metrics.join('')}</div>
+        ${tileEvHtml}
         <div class="tip-lens-note">${esc(lensNote)}</div>
         <div class="tip-cta">${esc(cta)}</div>
       `;
@@ -1874,9 +2002,21 @@ class SandboxApp {
         lensNote = `Border Heat: ${churnPct}% recent border activity here`;
       }
 
+      const deathEv = this.renderer.getDeathAt?.(tile.r, tile.c);
+      const emptyTileEvs = this.recentTileEvents.get(`${tile.r},${tile.c}`) || [];
+      const deathHtml = deathEv
+        ? `<div class="tip-event-note"><strong>✕ ${esc(deathEv.actor_name || `Creature #${deathEv.actor_id}`)} fell here</strong>${
+            deathEv.cause_label ? ` (${esc(deathEv.cause_label)})` : ''
+          }<br/>${esc(deathEv.summary || 'Died this round.')}</div>`
+        : emptyTileEvs.length > 0 && emptyTileEvs[0]?.summary
+          ? `<div class="tip-lens-note" style="color:#fde68a">This round: ${esc(emptyTileEvs[0].summary)}</div>`
+          : '';
+
       const cta =
         this.activeBrush === 'inspect'
-          ? 'Hover or click any colored territory to inspect its creature'
+          ? deathEv
+            ? `Click marker to open ${deathEv.actor_name || 'creature'}'s Autopsy in Glass Brain`
+            : 'Hover or click any colored territory to inspect its creature'
           : brushMeta.mode === 'drop'
             ? `Click to ${brushMeta.shortName.toLowerCase()} here · Esc to return to Inspect`
             : `Drag to paint ${brushMeta.shortName} · Esc to return to Inspect`;
@@ -1889,6 +2029,7 @@ class SandboxApp {
           <span class="tip-coords tabular">(${tile.r}, ${tile.c})</span>
         </div>
         <div class="tip-sub">${esc(soilDesc)}</div>
+        ${deathHtml}
         ${lensNote ? `<div class="tip-lens-note">${esc(lensNote)}</div>` : ''}
         <div class="tip-cta">${esc(cta)}</div>
       `;
@@ -1920,8 +2061,11 @@ class SandboxApp {
 
   /* ============================ Glass Brain & Gene Splicer ============================ */
 
-  async inspectMember(memberId, { silent = false } = {}) {
+  async inspectMember(memberId, { silent = false, switchTab = !silent } = {}) {
     this.selectedMemberId = memberId;
+    if (switchTab && this.rightTab !== 'inspector') {
+      this._setRightTab('inspector');
+    }
     this.renderer.setSelectedAgent(memberId);
     this.scatter.setSelectedAgent(memberId);
 
@@ -1977,6 +2121,84 @@ class SandboxApp {
     $('btnFreezeSpecimen').disabled = !alive;
 
     $('brainLineage').textContent = `Gen ${d.generation ?? 0} • Age ${d.age ?? 0} • Children ${d.children_count ?? 0}`;
+
+    // Age upkeep & combat margin visibility
+    const upkeepRow = $('brainUpkeepRow');
+    if (upkeepRow) {
+      const upk = Number(d.upkeep_per_round);
+      const margin = Number(d.combat_margin);
+      if (Number.isFinite(upk)) {
+        const cls = upk >= 40 ? 'danger' : upk >= 25 ? 'warn' : '';
+        const marginChip = alive && Number.isFinite(margin)
+          ? `<span class="upkeep-pill ${margin <= 35 ? 'danger' : margin <= 55 ? 'warn' : ''}" title="Combat damage this creature can absorb this round before mandatory upkeep kills them (before food healing runs)">Safe Combat Buffer ${margin.toFixed(0)} HP</span>`
+          : '';
+        upkeepRow.innerHTML = `
+          <span class="upkeep-pill ${cls}" title="Mandatory age-based health deducted after combat and before food healing runs">Upkeep -${upk.toFixed(1)} HP/r</span>
+          ${marginChip}
+        `;
+        upkeepRow.classList.remove('hidden');
+      } else {
+        upkeepRow.classList.add('hidden');
+      }
+    }
+
+    // Structured Autopsy Card for Deceased Creatures
+    const autopsyEl = $('brainAutopsy');
+    if (autopsyEl) {
+      const dr = d.death_record;
+      if (!alive && dr) {
+        const chips = [];
+        if (Number.isFinite(Number(dr.vit_start))) chips.push(`<span class="wf-chip">Start ${Number(dr.vit_start).toFixed(0)} HP</span>`);
+        if (Number(dr.combat_damage_taken) > 0) chips.push(`<span class="wf-chip neg">Raided -${Number(dr.combat_damage_taken).toFixed(1)}</span>`);
+        if (Number(dr.raid_self_damage) > 0) chips.push(`<span class="wf-chip neg">Recoil -${Number(dr.raid_self_damage).toFixed(1)}</span>`);
+        if (Number(dr.upkeep) > 0 && dr.cause !== 'combat_killed' && dr.cause !== 'combat_recoil') {
+          chips.push(`<span class="wf-chip warn">Upkeep -${Number(dr.upkeep).toFixed(1)}</span>`);
+        }
+        if (Number(dr.cargo_left) > 0) chips.push(`<span class="wf-chip">Unused food ${Math.round(Number(dr.cargo_left))}</span>`);
+        if (Number(dr.land_lost) > 0) chips.push(`<span class="wf-chip">${dr.land_lost} tiles lost</span>`);
+
+        const canReplayDeath =
+          this.replayBounds &&
+          typeof dr.round === 'number' &&
+          dr.round >= this.replayBounds.min &&
+          dr.round <= this.replayBounds.max;
+
+        autopsyEl.innerHTML = `
+          <div class="autopsy-head">
+            <span class="autopsy-title">✕ ${esc(dr.cause_label || 'Deceased')}</span>
+            <span class="autopsy-round tabular">Round ${esc(dr.round ?? '?')}</span>
+          </div>
+          <div class="autopsy-detail">${esc(dr.detail || 'Died on the island.')}</div>
+          <div class="autopsy-waterfall tabular">${chips.join('')}</div>
+          <div class="autopsy-actions">
+            ${canReplayDeath ? `<button type="button" class="btn btn-primary btn-xs" data-autopsy-replay="${dr.round}">Replay R${dr.round}</button>` : ''}
+            <button type="button" class="btn btn-ghost btn-xs" data-autopsy-trace="${d.id}">Trace ${esc(d.name || 'Creature')} →</button>
+          </div>
+        `;
+        autopsyEl.classList.remove('hidden');
+        autopsyEl.onclick = (e) => {
+          const repBtn = e.target.closest('[data-autopsy-replay]');
+          if (repBtn) {
+            const rTarget = Number(repBtn.dataset.autopsyReplay);
+            if (Number.isFinite(rTarget)) {
+              this.seekReplay(rTarget);
+              if (Array.isArray(dr.pos) && dr.pos.length >= 2) {
+                this.renderer.triggerBeacon(dr.pos[0], dr.pos[1], [244, 63, 94]);
+              }
+            }
+            return;
+          }
+          const trBtn = e.target.closest('[data-autopsy-trace]');
+          if (trBtn) {
+            this.openTrace({ scope: 'all', memberId: d.id });
+          }
+        };
+      } else {
+        autopsyEl.classList.add('hidden');
+        autopsyEl.innerHTML = '';
+      }
+    }
+
     const vit = Number(d.vitality) || 0;
     $('brainVitality').textContent = `${vit.toFixed(0)}%`;
     $('brainVitalityBar').style.width = `${Math.max(0, Math.min(100, vit))}%`;
@@ -2087,6 +2309,47 @@ class SandboxApp {
     };
     clearedEl.onclick = onEgoClick;
     grudgesEl.onclick = onEgoClick;
+
+    // Recent Round-by-Round Health & Activity Log
+    const histBlock = $('brainHistoryBlock');
+    const histList = $('brainRoundHistory');
+    const rHist = Array.isArray(d.round_history) ? d.round_history.slice(0, 8) : [];
+    if (histBlock && histList) {
+      if (rHist.length === 0) {
+        histBlock.classList.add('hidden');
+        histList.innerHTML = '';
+      } else {
+        histBlock.classList.remove('hidden');
+        histList.innerHTML = rHist
+          .map((row) => {
+            const dmg = Number(row.combat_taken || 0) + Number(row.raid_self_damage || 0);
+            const tagParts = [];
+            if (row.died) tagParts.push('Died');
+            else if (row.born) tagParts.push('Born');
+            if (dmg > 0.1) tagParts.push(`-${dmg.toFixed(0)} fight`);
+            if (Number(row.recovered) > 0.1) tagParts.push(`+${Number(row.recovered).toFixed(0)} heal`);
+            const hpStr = `${Math.round(row.vit_start)}→${Math.round(row.min_vit)}→${Math.round(row.vit_end)} HP`;
+            return `
+              <button type="button" class="brain-hist-row ${row.died ? 'is-dead' : ''}" data-round="${row.round}" title="Click to jump Replay & Trace to Round ${row.round}">
+                <span class="brain-hist-r tabular">R${row.round}</span>
+                <span class="brain-hist-hp tabular">${esc(hpStr)}</span>
+                <span class="brain-hist-tag tabular">${esc(tagParts.join(' · ') || `-${Math.round(row.upkeep)} upk`)}</span>
+              </button>
+            `;
+          })
+          .join('');
+        histList.onclick = (e) => {
+          const btn = e.target.closest('.brain-hist-row');
+          if (!btn) return;
+          const rNum = Number(btn.dataset.round);
+          if (!Number.isFinite(rNum)) return;
+          if (this.replayBounds && rNum >= this.replayBounds.min && rNum <= this.replayBounds.max) {
+            this.seekReplay(rNum);
+          }
+          this.openTrace({ scope: 'round', memberId: d.id, round: rNum });
+        };
+      }
+    }
 
     // Live Gene Splicer
     this._renderGeneSplicer(d.id, d.editable_genes || [], alive);
@@ -2463,6 +2726,7 @@ class SandboxApp {
       if (slider.value !== strRound) slider.value = strRound;
       const txt = `R${currentRound}`;
       if (label.textContent !== txt) label.textContent = txt;
+      this._syncReplayStepButtons(currentRound);
       return;
     }
 
@@ -2491,6 +2755,494 @@ class SandboxApp {
       const txt = `R${currentRound}`;
       if (label.textContent !== txt) label.textContent = txt;
     }
+    this._syncReplayStepButtons(this.isReplayMode ? this.replayRound : currentRound);
+  }
+
+  _syncReplayStepButtons(currentRound) {
+    const prevBtn = $('btnReplayPrev');
+    const nextBtn = $('btnReplayNext');
+    const tPrev = $('btnTracePrev');
+    const tNext = $('btnTraceNext');
+    const tLive = $('btnTraceLive');
+    const bounds = this.replayBounds;
+    const cur = Number(currentRound);
+    const canPrev = Boolean(bounds && Number.isFinite(cur) && cur > bounds.min);
+    const canNext = Boolean(bounds && Number.isFinite(cur) && cur < bounds.max);
+    if (prevBtn) prevBtn.disabled = !canPrev;
+    if (nextBtn) nextBtn.disabled = !canNext;
+    if (tPrev) tPrev.disabled = !canPrev;
+    if (tNext) tNext.disabled = !canNext;
+    if (tLive) tLive.classList.toggle('hidden', !this.isReplayMode);
+  }
+
+  stepReplay(delta) {
+    const bounds = this.replayBounds;
+    if (!bounds || bounds.max <= bounds.min) return;
+    const base = this.isReplayMode && this.replayRound !== null
+      ? this.replayRound
+      : (this.latestFrame?.round ?? bounds.max);
+    const target = Math.max(bounds.min, Math.min(bounds.max, base + delta));
+    if (target === base) return;
+    if (target >= bounds.max && this.isReplayMode) {
+      this.exitReplayMode(true);
+      return;
+    }
+    this.seekReplay(target);
+  }
+
+  /* ============================ Forensic Round Trace Panel ============================ */
+
+  _setRightTab(tab) {
+    const resolved = tab === 'trace' ? 'trace' : 'inspector';
+    this.rightTab = resolved;
+    const isTrace = resolved === 'trace';
+    $('rightTabInspector')?.classList.toggle('active', !isTrace);
+    $('rightTabTrace')?.classList.toggle('active', isTrace);
+    $('rightTabInspector')?.setAttribute('aria-selected', String(!isTrace));
+    $('rightTabTrace')?.setAttribute('aria-selected', String(isTrace));
+    $('rightPanelInspector')?.classList.toggle('hidden', isTrace);
+    $('rightPanelTrace')?.classList.toggle('hidden', !isTrace);
+
+    if (isTrace) {
+      this.lastTraceRefreshRound = this.latestFrame?.round ?? -1;
+      this.refreshTrace({ refreshRoster: true });
+    } else {
+      this.renderer.setHighlightedEvent?.(null);
+      requestAnimationFrame(() => {
+        this.muller.resize();
+        this.scatter.resize();
+      });
+    }
+  }
+
+  openTrace({ scope = null, memberId = undefined, filter = null, round = null } = {}) {
+    if (scope === 'round' || scope === 'all') {
+      this.traceScope = scope;
+    }
+    if (memberId !== undefined) {
+      this.traceMemberId = memberId === null ? null : Number(memberId);
+    }
+    if (filter) {
+      this.traceFilter = filter;
+    }
+    this._syncTraceScopeButtons();
+    this._setRightTab('trace');
+    if (round !== null && Number.isFinite(Number(round))) {
+      this.refreshTrace({ refreshRoster: true, explicitRound: Number(round) });
+    } else {
+      this.refreshTrace({ refreshRoster: true });
+    }
+  }
+
+  _syncTraceScopeButtons() {
+    $('traceScopeRound')?.classList.toggle('active', this.traceScope === 'round');
+    $('traceScopeAll')?.classList.toggle('active', this.traceScope === 'all');
+    const navRow = $('btnTracePrev')?.closest('.trace-nav-row');
+    if (navRow) {
+      navRow.classList.toggle('hidden', this.traceScope === 'all');
+    }
+  }
+
+  _updateTraceIndicators(frame) {
+    const events = frame?.meta?.events || [];
+    const deaths = events.filter((e) => e && e.type === 'death').length;
+    const total = Number.isFinite(frame?.meta?.total_round_events)
+      ? frame.meta.total_round_events
+      : events.length;
+
+    const badge = $('traceTabBadge');
+    if (badge) {
+      if (deaths > 0) {
+        badge.textContent = `${deaths} ✕`;
+        badge.classList.remove('hidden');
+      } else if (total > 0) {
+        badge.textContent = String(total);
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    const openBtn = $('btnOpenTrace');
+    const openCount = $('openTraceCount');
+    if (openBtn && openCount) {
+      openBtn.classList.toggle('has-deaths', deaths > 0);
+      if (deaths > 0) {
+        openCount.textContent = `${deaths} died`;
+        openCount.classList.remove('hidden');
+      } else if (total > 0) {
+        openCount.textContent = String(total);
+        openCount.classList.remove('hidden');
+      } else {
+        openCount.classList.add('hidden');
+      }
+    }
+  }
+
+  async refreshRoster() {
+    try {
+      const res = await fetch('/api/members', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const members = Array.isArray(data.members) ? data.members : [];
+      this.memberRoster = members;
+      this.lastRosterRefreshRound = this.latestFrame?.round ?? -1;
+      this._renderRosterSelect();
+    } catch {
+      // Ignore transient roster error
+    }
+  }
+
+  _renderRosterSelect() {
+    const sel = $('traceMemberSelect');
+    if (!sel) return;
+    const currentVal = this.traceMemberId === null ? '' : String(this.traceMemberId);
+    const living = this.memberRoster.filter((m) => m.alive);
+    const dead = this.memberRoster.filter((m) => !m.alive);
+
+    let html = `<option value="">All Creatures (${living.length} living, ${dead.length} fallen)</option>`;
+    if (living.length > 0) {
+      html += `<optgroup label="Living (${living.length})">`;
+      html += living
+        .map(
+          (m) =>
+            `<option value="${m.id}">${esc(m.name)} — ${m.land_num} tiles · Age ${m.age} · ${Math.round(m.vitality)}% HP</option>`
+        )
+        .join('');
+      html += '</optgroup>';
+    }
+    if (dead.length > 0) {
+      html += `<optgroup label="Fallen (${dead.length})">`;
+      html += dead
+        .map(
+          (m) =>
+            `<option value="${m.id}">✕ ${esc(m.name)} — R${m.death_round ?? '?'} (${esc(m.death_cause_label || 'Deceased')})</option>`
+        )
+        .join('');
+      html += '</optgroup>';
+    }
+    sel.innerHTML = html;
+    sel.value = currentVal;
+  }
+
+  async refreshTrace({ refreshRoster = false, explicitRound = null } = {}) {
+    if (refreshRoster || this.memberRoster.length === 0 || (this.latestFrame?.round ?? -1) !== this.lastRosterRefreshRound) {
+      this.refreshRoster();
+    }
+    const seq = ++this.traceFetchSeq;
+    const params = new URLSearchParams();
+    const targetRound =
+      explicitRound !== null
+        ? explicitRound
+        : this.isReplayMode && this.replayRound !== null
+          ? this.replayRound
+          : (this.latestFrame?.round ?? 0);
+
+    if (this.traceScope === 'round') {
+      params.set('round', String(targetRound));
+    } else {
+      params.set('limit', '250');
+    }
+    if (this.traceMemberId !== null && Number.isFinite(this.traceMemberId)) {
+      params.set('member_id', String(this.traceMemberId));
+    }
+    const filterSpec = TRACE_FILTER_SPECS.find((f) => f.id === this.traceFilter);
+    if (filterSpec && Array.isArray(filterSpec.types)) {
+      params.set('types', filterSpec.types.join(','));
+    }
+
+    try {
+      const res = await fetch(`/api/history?${params.toString()}`, { cache: 'no-store' });
+      if (!res.ok || seq !== this.traceFetchSeq) return;
+      const data = await res.json();
+      if (seq !== this.traceFetchSeq) return;
+      this.traceData = data;
+      this._renderTrace(data, targetRound);
+    } catch {
+      // Ignore transient fetch errors
+    }
+  }
+
+  _renderTrace(data, targetRound) {
+    this._syncTraceScopeButtons();
+    const titleEl = $('traceRoundTitle');
+    if (titleEl) {
+      if (data.mode === 'round') {
+        const r = Number(data.round ?? targetRound);
+        titleEl.textContent = r > 0 ? `Round ${r} (${r - 1} → ${r})` : 'Round 0 (Start)';
+      } else {
+        const range = data.available_rounds;
+        titleEl.textContent =
+          Array.isArray(range) && range.length === 2
+            ? `All History (R${range[0]}–R${range[1]})`
+            : 'All History';
+      }
+    }
+    this._syncReplayStepButtons(targetRound);
+
+    // Filter chips with live counts
+    const counts = data.counts || {};
+    const totalCount = Object.values(counts).reduce((acc, v) => acc + Number(v || 0), 0);
+    const filterRow = $('traceFilterRow');
+    if (filterRow) {
+      filterRow.innerHTML = TRACE_FILTER_SPECS.map((sp) => {
+        const cnt = sp.types
+          ? sp.types.reduce((acc, t) => acc + Number(counts[t] || 0), 0)
+          : totalCount;
+        const active = this.traceFilter === sp.id ? 'active' : '';
+        const deathCls = sp.id === 'death' ? `chip-death ${cnt > 0 ? 'has-count' : ''}` : '';
+        return `<button type="button" class="trace-filter-chip ${active} ${deathCls}" data-filter="${sp.id}">${sp.label} <span class="tabular">${cnt}</span></button>`;
+      }).join('');
+      filterRow.onclick = (e) => {
+        const btn = e.target.closest('.trace-filter-chip');
+        if (!btn) return;
+        this.traceFilter = btn.dataset.filter || 'all';
+        this.refreshTrace();
+      };
+    }
+
+    // Round digest banner
+    const digestEl = $('traceDigest');
+    if (digestEl) {
+      if (data.mode === 'round') {
+        const seasonPct = Math.round((Number(data.season_multiplier) || 1) * 100);
+        digestEl.textContent = data.found
+          ? `${data.digest || 'Quiet round'} · Harvest ${seasonPct}%`
+          : data.digest || 'No events recorded for this round.';
+      } else {
+        const evN = Array.isArray(data.events) ? data.events.length : 0;
+        const mInfo =
+          this.traceMemberId !== null
+            ? this.memberRoster.find((m) => m.id === this.traceMemberId)?.name || `Creature #${this.traceMemberId}`
+            : 'all creatures';
+        digestEl.textContent = `Showing ${evN} newest event${evN === 1 ? '' : 's'} for ${mInfo}. Click any row to jump & highlight.`;
+      }
+    }
+
+    // Death highlight cards at top (in Round mode)
+    const deathsBox = $('traceDeathsBox');
+    const roundDeaths = data.mode === 'round' && Array.isArray(data.deaths) ? data.deaths : [];
+    if (deathsBox) {
+      if (roundDeaths.length > 0 && (this.traceFilter === 'all' || this.traceFilter === 'death')) {
+        deathsBox.classList.remove('hidden');
+        deathsBox.innerHTML = roundDeaths
+          .map((d) => {
+            const name = d.actor_name || `Creature #${d.actor_id}`;
+            return `
+              <div class="autopsy-card">
+                <div class="autopsy-head">
+                  <span class="autopsy-title">✕ ${esc(name)} — ${esc(d.cause_label || 'Died')}</span>
+                  <button type="button" class="btn btn-ghost btn-xs" data-inspect-id="${d.actor_id}">Autopsy</button>
+                </div>
+                <div class="autopsy-detail">${esc(d.summary || '')}</div>
+              </div>
+            `;
+          })
+          .join('');
+        deathsBox.onclick = (e) => {
+          const btn = e.target.closest('[data-inspect-id]');
+          if (!btn) return;
+          const mid = Number(btn.dataset.inspectId);
+          if (Number.isFinite(mid)) {
+            this._setRightTab('inspector');
+            this.inspectMember(mid);
+          }
+        };
+      } else {
+        deathsBox.classList.add('hidden');
+        deathsBox.innerHTML = '';
+      }
+    }
+
+    // Event feed (capped to keep DOM snappy on busy rounds)
+    const listEl = $('traceEventList');
+    const events = Array.isArray(data.events) ? data.events : [];
+    const MAX_TRACE_ROWS = 250;
+    const visibleEvents = events.length > MAX_TRACE_ROWS ? events.slice(0, MAX_TRACE_ROWS) : events;
+    this.traceEventsRendered = visibleEvents;
+    if (listEl) {
+      if (visibleEvents.length === 0) {
+        listEl.innerHTML = '<div class="empty-note">No matching events for this filter.</div>';
+      } else {
+        const overflowNote =
+          events.length > MAX_TRACE_ROWS
+            ? `<div class="empty-note">Showing first ${MAX_TRACE_ROWS} of ${events.length} events — filter by type or creature above to narrow.</div>`
+            : '';
+        listEl.innerHTML =
+          visibleEvents
+            .map((ev, idx) => this._formatTraceEventHtml(ev, idx, data.mode === 'timeline'))
+            .join('') + overflowNote;
+
+        listEl.onmouseover = (e) => {
+          const row = e.target.closest('.trace-ev-row');
+          if (!row) return;
+          const ev = this.traceEventsRendered[Number(row.dataset.evIdx)];
+          if (ev) this.renderer.setHighlightedEvent?.(ev);
+        };
+        listEl.onmouseleave = () => {
+          this.renderer.setHighlightedEvent?.(null);
+        };
+        listEl.onclick = (e) => {
+          const actorBtn = e.target.closest('.ev-actor-link');
+          if (actorBtn) {
+            e.stopPropagation();
+            const mid = Number(actorBtn.dataset.memberId);
+            if (Number.isFinite(mid)) {
+              this._setRightTab('inspector');
+              this.inspectMember(mid);
+            }
+            return;
+          }
+          const rBtn = e.target.closest('.ev-round-btn');
+          if (rBtn) {
+            e.stopPropagation();
+            const rNum = Number(rBtn.dataset.round);
+            if (Number.isFinite(rNum)) {
+              this.traceScope = 'round';
+              this._syncTraceScopeButtons();
+              if (this.replayBounds && rNum >= this.replayBounds.min && rNum <= this.replayBounds.max) {
+                this.seekReplay(rNum);
+              }
+              this.refreshTrace({ explicitRound: rNum });
+            }
+            return;
+          }
+          const row = e.target.closest('.trace-ev-row');
+          if (!row) return;
+          const ev = this.traceEventsRendered[Number(row.dataset.evIdx)];
+          if (!ev) return;
+          if (data.mode === 'timeline' && typeof ev.round === 'number') {
+            if (this.replayBounds && ev.round >= this.replayBounds.min && ev.round <= this.replayBounds.max) {
+              this.seekReplay(ev.round);
+            }
+          }
+          const pos = ev.to_pos || ev.from_pos;
+          if (Array.isArray(pos) && pos.length >= 2) {
+            this.renderer.triggerBeacon(pos[0], pos[1], ev.actor_rgb || [56, 189, 248]);
+          }
+          this.renderer.setHighlightedEvent?.(ev);
+        };
+      }
+    }
+
+    // Creature Health & Food Ledger (Round mode)
+    const ledgerDetails = $('traceLedgerDetails');
+    const ledgerCount = $('traceLedgerCount');
+    const ledgerList = $('traceLedgerList');
+    const deltas = data.mode === 'round' && Array.isArray(data.member_deltas) ? data.member_deltas : [];
+    if (ledgerDetails && ledgerList) {
+      ledgerDetails.classList.toggle('hidden', data.mode !== 'round' || deltas.length === 0);
+      if (ledgerCount) ledgerCount.textContent = String(deltas.length);
+      ledgerList.innerHTML = deltas
+        .map((d) => {
+          const swatch = rgbCss(harmonizeTeamRgb ? harmonizeTeamRgb(d.rgb) : d.rgb);
+          const dmg = Number(d.combat_taken || 0) + Number(d.raid_self_damage || 0);
+          const foodDelta = Number(d.cargo_end || 0) - Number(d.cargo_start || 0);
+          const tileDelta = Number(d.land_end || 0) - Number(d.land_start || 0);
+          const hpLine = `HP ${Math.round(d.vit_start)}→${Math.round(d.min_vit)}→${Math.round(d.vit_end)}`;
+          const bits = [];
+          if (dmg > 0.1) bits.push(`fight -${dmg.toFixed(1)}`);
+          bits.push(`upkeep -${Number(d.upkeep || 0).toFixed(1)}`);
+          if (Number(d.recovered) > 0.1) bits.push(`heal +${Number(d.recovered).toFixed(1)}`);
+          bits.push(`food ${foodDelta >= 0 ? '+' : ''}${Math.round(foodDelta)}`);
+          bits.push(`tiles ${d.land_start}→${d.land_end}${tileDelta !== 0 ? ` (${tileDelta > 0 ? '+' : ''}${tileDelta})` : ''}`);
+          return `
+            <div class="ledger-row ${d.died ? 'is-dead' : ''}" data-member-id="${d.id}" title="Click to open ${esc(d.name)}'s Glass Brain">
+              <div class="ledger-row-head">
+                <span class="ledger-name">
+                  <span class="ego-dot" style="background:${swatch}"></span>
+                  <span>${d.died ? '✕ ' : ''}${esc(d.name)}</span>
+                  <span style="font-weight:500;color:var(--text-muted)">Age ${d.age}</span>
+                </span>
+                <span class="tabular" style="font-weight:700;color:${d.died ? '#fda4af' : '#e2e8f0'}">${esc(hpLine)}</span>
+              </div>
+              <div class="ledger-nums tabular">${esc(bits.join(' · '))}</div>
+            </div>
+          `;
+        })
+        .join('');
+      ledgerList.onclick = (e) => {
+        const row = e.target.closest('.ledger-row');
+        if (!row) return;
+        const mid = Number(row.dataset.memberId);
+        if (Number.isFinite(mid)) {
+          this._setRightTab('inspector');
+          this.inspectMember(mid);
+        }
+      };
+    }
+  }
+
+  _formatTraceEventHtml(ev, idx, showRound) {
+    const type = String(ev.type || 'event');
+    const badge = EVENT_BADGE_LABELS[type] || type;
+    const roundBtn = showRound && ev.round !== undefined
+      ? `<button type="button" class="ev-round-btn tabular" data-round="${ev.round}" title="Jump to Round ${ev.round}">R${ev.round}</button>`
+      : '';
+    const phase = ev.phase ? `<span class="ev-phase">${esc(ev.phase)}</span>` : '';
+
+    const actorBtn = (id, name) =>
+      typeof id === 'number' && id >= 0
+        ? `<button type="button" class="ev-actor-link" data-member-id="${id}">${esc(name || `#${id}`)}</button>`
+        : esc(name || 'Unknown');
+
+    let mainLine = esc(ev.summary || EVENT_PLAIN_LABELS[type] || type);
+    let subLine = '';
+
+    if (type === 'attack') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} raided ${actorBtn(ev.target_id, ev.target_name)}`;
+      const parts = [];
+      if (ev.damage !== undefined) parts.push(`-${Number(ev.damage).toFixed(1)} HP`);
+      if (ev.steal !== undefined) parts.push(`stole ${Number(ev.steal).toFixed(1)} food`);
+      if (ev.target_vit_before !== undefined && ev.target_vit_after !== undefined) {
+        parts.push(`target ${Math.round(ev.target_vit_before)}→${Math.round(ev.target_vit_after)} HP`);
+      }
+      const recoil = Number(ev.attack_cost || 0) + Number(ev.retaliation || 0);
+      if (recoil > 0.05) parts.push(`recoil -${recoil.toFixed(1)} HP`);
+      subLine = parts.join(' · ');
+    } else if (type === 'death') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} died — ${esc(ev.cause_label || 'fell')}`;
+      subLine = ev.summary || '';
+    } else if (type === 'offer') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} gifted food to ${actorBtn(ev.target_id, ev.target_name)}`;
+      const sent = Number(ev.amount || 0).toFixed(1);
+      const got = ev.gained !== undefined ? Number(ev.gained).toFixed(1) : sent;
+      subLine = `sent ${sent} → +${got} received`;
+    } else if (type === 'offer_land') {
+      const pos = Array.isArray(ev.from_pos) ? `(${ev.from_pos[0]}, ${ev.from_pos[1]})` : 'a tile';
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} shared tile ${pos} with ${actorBtn(ev.target_id, ev.target_name)}`;
+    } else if (type === 'colonize') {
+      const pos = Array.isArray(ev.to_pos) ? `(${ev.to_pos[0]}, ${ev.to_pos[1]})` : '';
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} ${ev.conquest ? 'conquered' : 'claimed'} tile ${pos}`;
+      subLine = `soil ${Number(ev.amount || 1).toFixed(1)}×`;
+    } else if (type === 'schism') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} betrayed teammate ${actorBtn(ev.target_id, ev.target_name)}`;
+      if (ev.old_coalition_name && ev.new_coalition_name) {
+        subLine = `${ev.old_coalition_name} → ${ev.new_coalition_name}`;
+      }
+    } else if (type === 'color_change') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} switched team banner`;
+      if (ev.old_coalition_name && ev.new_coalition_name) {
+        subLine = `${ev.old_coalition_name} → ${ev.new_coalition_name} (trade persuasion)`;
+      }
+    } else if (type === 'birth') {
+      mainLine = `${actorBtn(ev.actor_id, ev.actor_name)} was born (Gen ${Math.round(Number(ev.amount || 0))})`;
+      if (Array.isArray(ev.parent_names) && ev.parent_names.length > 0) {
+        subLine = `Parents: ${ev.parent_names.join(' & ')}`;
+      }
+    }
+
+    return `
+      <div class="trace-ev-row ev-${esc(type)}" data-ev-idx="${idx}">
+        <div class="trace-ev-top">
+          ${roundBtn}
+          <span class="ev-badge ev-badge-${esc(type)}">${esc(badge)}</span>
+          ${phase}
+        </div>
+        <div class="ev-summary">${mainLine}</div>
+        ${subLine ? `<div class="ev-sub tabular">${esc(subLine)}</div>` : ''}
+      </div>
+    `;
   }
 
   async seekReplay(roundNum) {

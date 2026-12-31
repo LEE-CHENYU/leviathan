@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 from typing import Optional, Sequence
+
+# Avoid OpenBLAS multi-thread spinlock cliff on small (<200x200) relationship matrices
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 # Ensure repository root is importable when run directly as `python scripts/run_sandbox.py`
 _REPO_ROOT = Path(__file__).resolve().parent.parent

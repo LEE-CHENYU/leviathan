@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -18,6 +18,14 @@ TERRAIN_PRESETS: Tuple[str, ...] = (
     "mountain_split",
     "archipelago",
     "gradient",
+)
+
+# All 24 permutations of the 4 orthogonal directions (avoids numpy array-shuffle overhead in DFS)
+_DIR_PERMS_4: Tuple[Tuple[int, int, int, int], ...] = (
+    (0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 1, 3), (0, 2, 3, 1), (0, 3, 1, 2), (0, 3, 2, 1),
+    (1, 0, 2, 3), (1, 0, 3, 2), (1, 2, 0, 3), (1, 2, 3, 0), (1, 3, 0, 2), (1, 3, 2, 0),
+    (2, 0, 1, 3), (2, 0, 3, 1), (2, 1, 0, 3), (2, 1, 3, 0), (2, 3, 0, 1), (2, 3, 1, 0),
+    (3, 0, 1, 2), (3, 0, 2, 1), (3, 1, 0, 2), (3, 1, 2, 0), (3, 2, 0, 1), (3, 2, 1, 0),
 )
 
 
@@ -49,7 +57,7 @@ class Land:
         """Euclidean distance on the periodic (toroidal) 2D grid."""
         d0 = min((loc_1[0] - loc_2[0]) % self.shape[0], (loc_2[0] - loc_1[0]) % self.shape[0])
         d1 = min((loc_1[1] - loc_2[1]) % self.shape[1], (loc_2[1] - loc_1[1]) % self.shape[1])
-        return float(np.linalg.norm([d0, d1]))
+        return math.hypot(d0, d1)
 
     def orthogonal_neighbors(self, coord: Tuple[int, int]) -> List[Tuple[int, int]]:
         r, c = int(coord[0]), int(coord[1])
@@ -273,31 +281,53 @@ class Land:
         max_iter: float,
         island: "GridIslandBase",
         backend: Optional[str] = None,
+        denied_set: Optional[Set[int]] = None,
+        *,
+        clear_set: Optional[Set[int]] = None,
+        self_blocked_set: Optional[Set[int]] = None,
+        neighbor_blocked_by_target: Optional[dict] = None,
+        empty_loc_set: Optional[Set[Tuple[int, int]]] = None,
     ) -> None:
-        """Iterative DFS passage-aware neighbor traversal (safe on arbitrarily large grids)."""
+        """Iterative DFS passage-aware neighbor traversal (safe on arbitrarily large grids).
+
+        Deduplicates `neighbor_blocked_list` to at most one canonical `(gatekeeper_id, target_id)`
+        entry per distinct blocked target and excludes any target already directly `self_blocked`.
+        """
         if iteration_cnt >= max_iter:
             return
         if not bool(self.passable[location[0], location[1]]):
             return
 
         h, w = self.shape
-        clear_set: Set[int] = set(clear_list)
-        self_blocked_set: Set[int] = set(self_blocked_list)
-        neighbor_blocked_set: Set[Tuple[int, int]] = set(neighbor_blocked_list)
-        empty_loc_set: Set[Tuple[int, int]] = set(empty_loc_list)
+        owner_grid = self.owner
+        passable_grid = self.passable
+        rng_integers = island._rng.integers
+        if clear_set is None:
+            clear_set = set(clear_list)
+        if self_blocked_set is None:
+            self_blocked_set = set(self_blocked_list)
+        manage_nb_list = neighbor_blocked_by_target is None
+        if neighbor_blocked_by_target is None:
+            neighbor_blocked_by_target = {
+                tgt_id: (owner_id, tgt_id) for owner_id, tgt_id in neighbor_blocked_list
+            }
+        if empty_loc_set is None:
+            empty_loc_set = set(empty_loc_list)
+        if denied_set is None:
+            denied_set = set()
 
         def _make_frame(loc: Tuple[int, int], iter_cnt: int) -> List[Any]:
-            is_passed[loc[0], loc[1]] = max_iter - iter_cnt
             loc_0, loc_1 = loc
-            land_owner = self[loc]
+            is_passed[loc_0, loc_1] = max_iter - iter_cnt
+            land_owner = owner_grid[loc_0, loc_1]
             in_owned_land = member == land_owner
-            loc_to_pass = [
-                [loc_0, (loc_1 + 1) % w],
-                [(loc_0 + 1) % h, loc_1],
-                [loc_0, (loc_1 - 1) % w],
-                [(loc_0 - 1) % h, loc_1],
-            ]
-            island._rng.shuffle(loc_to_pass, axis=0)
+            d0 = (loc_0, (loc_1 + 1) % w)
+            d1 = ((loc_0 + 1) % h, loc_1)
+            d2 = (loc_0, (loc_1 - 1) % w)
+            d3 = ((loc_0 - 1) % h, loc_1)
+            dirs = (d0, d1, d2, d3)
+            p = _DIR_PERMS_4[int(rng_integers(0, 24))]
+            loc_to_pass = (dirs[p[0]], dirs[p[1]], dirs[p[2]], dirs[p[3]])
             return [loc, iter_cnt, land_owner, in_owned_land, loc_to_pass, 0]
 
         stack: List[List[Any]] = [_make_frame(location, iteration_cnt)]
@@ -305,21 +335,20 @@ class Land:
         while stack:
             frame = stack[-1]
             idx = frame[5]
-            loc_to_pass = frame[4]
-            if idx >= len(loc_to_pass):
+            if idx >= 4:
                 stack.pop()
                 continue
             frame[5] = idx + 1
 
-            direction_pair = loc_to_pass[idx]
-            direction = (int(direction_pair[0]), int(direction_pair[1]))
+            direction = frame[4][idx]
+            dr, dc = direction
 
-            if is_passed[direction[0], direction[1]] > 0:
+            if is_passed[dr, dc] > 0:
                 continue
-            if not bool(self.passable[direction[0], direction[1]]):
+            if not passable_grid[dr, dc]:
                 continue
 
-            member_to_pass = self[direction]
+            member_to_pass = owner_grid[dr, dc]
 
             if member_to_pass is None:
                 if direction not in empty_loc_set:
@@ -333,16 +362,12 @@ class Land:
 
             land_owner = frame[2]
             in_owned_land = frame[3]
-            if land_owner is not None:
-                nb_pair = (land_owner.id, target_id)
-                if nb_pair in neighbor_blocked_set:
-                    if in_owned_land:
-                        neighbor_blocked_set.remove(nb_pair)
-                        neighbor_blocked_list.remove(nb_pair)
-                        if target_id not in self_blocked_set:
-                            self_blocked_set.add(target_id)
-                            self_blocked_list.append(target_id)
-                    continue
+            if target_id in neighbor_blocked_by_target:
+                if in_owned_land:
+                    neighbor_blocked_by_target.pop(target_id, None)
+                    self_blocked_set.add(target_id)
+                    self_blocked_list.append(target_id)
+                continue
 
             next_iter = frame[1] + 1
             if target_id in clear_set or member_to_pass == member:
@@ -350,21 +375,102 @@ class Land:
                     stack.append(_make_frame(direction, next_iter))
                 continue
 
-            if self._allows_passage(member_to_pass, member, island, backend=backend):
+            if target_id not in denied_set and self._allows_passage(
+                member_to_pass, member, island, backend=backend
+            ):
                 clear_set.add(target_id)
                 clear_list.append(target_id)
                 if next_iter < max_iter:
                     stack.append(_make_frame(direction, next_iter))
             else:
+                denied_set.add(target_id)
                 if in_owned_land:
-                    if target_id not in self_blocked_set:
-                        self_blocked_set.add(target_id)
-                        self_blocked_list.append(target_id)
+                    self_blocked_set.add(target_id)
+                    self_blocked_list.append(target_id)
                 elif land_owner is not None:
-                    nb_pair = (land_owner.id, target_id)
-                    if nb_pair not in neighbor_blocked_set:
-                        neighbor_blocked_set.add(nb_pair)
-                        neighbor_blocked_list.append(nb_pair)
+                    neighbor_blocked_by_target[target_id] = (land_owner.id, target_id)
+
+        if manage_nb_list:
+            neighbor_blocked_list[:] = list(neighbor_blocked_by_target.values())
+
+    def build_component_graph(self) -> Dict[str, Any]:
+        """Build connected-territory-component adjacency graph once per round in O(H*W).
+
+        Each connected component of passable tiles sharing the same living owner becomes
+        one node, storing its owner object, adjacent owner-component IDs, and adjacent
+        passable empty tile coordinates. Exact even when an owner holds disconnected tiles.
+        """
+        h, w = self.shape
+        owner_grid = self.owner
+        passable_grid = self.passable
+        comp_id_grid = np.full((h, w), -1, dtype=np.int32)
+        comp_owner: List[Any] = []
+        member_comps: Dict[int, List[int]] = {}
+        comp_adj_comps: List[List[int]] = []
+        comp_adj_empty: List[List[Tuple[int, int]]] = []
+
+        # 1. Flood-fill connected components per owner
+        for r in range(h):
+            for c in range(w):
+                if comp_id_grid[r, c] != -1 or not passable_grid[r, c]:
+                    continue
+                own = owner_grid[r, c]
+                if own is None:
+                    continue
+                cid = len(comp_owner)
+                comp_owner.append(own)
+                member_comps.setdefault(own.id, []).append(cid)
+                comp_id_grid[r, c] = cid
+                stack = [(r, c)]
+                while stack:
+                    cr, cc = stack.pop()
+                    for nr, nc in (
+                        (cr, (cc + 1) % w),
+                        ((cr + 1) % h, cc),
+                        (cr, (cc - 1) % w),
+                        ((cr - 1) % h, cc),
+                    ):
+                        if comp_id_grid[nr, nc] == -1 and passable_grid[nr, nc] and owner_grid[nr, nc] is own:
+                            comp_id_grid[nr, nc] = cid
+                            stack.append((nr, nc))
+
+        n_comp = len(comp_owner)
+        adj_comp_sets: List[Set[int]] = [set() for _ in range(n_comp)]
+        adj_empty_sets: List[Set[Tuple[int, int]]] = [set() for _ in range(n_comp)]
+
+        # 2. Extract inter-component and empty-tile borders in one pass
+        for r in range(h):
+            for c in range(w):
+                cid = int(comp_id_grid[r, c])
+                if cid < 0:
+                    continue
+                c_adj = adj_comp_sets[cid]
+                e_adj = adj_empty_sets[cid]
+                for nr, nc in (
+                    (r, (c + 1) % w),
+                    ((r + 1) % h, c),
+                    (r, (c - 1) % w),
+                    ((r - 1) % h, c),
+                ):
+                    if not passable_grid[nr, nc]:
+                        continue
+                    ncid = int(comp_id_grid[nr, nc])
+                    if ncid >= 0:
+                        if ncid != cid:
+                            c_adj.add(ncid)
+                    else:
+                        e_adj.add((nr, nc))
+
+        for cid in range(n_comp):
+            comp_adj_comps.append(list(adj_comp_sets[cid]))
+            comp_adj_empty.append(list(adj_empty_sets[cid]))
+
+        return {
+            "comp_owner": comp_owner,
+            "member_comps": member_comps,
+            "comp_adj_comps": comp_adj_comps,
+            "comp_adj_empty": comp_adj_empty,
+        }
 
     def neighbors(
         self,
@@ -372,14 +478,111 @@ class Land:
         island: "GridIslandBase",
         max_iter: float = np.inf,
         backend: Optional[str] = None,
+        component_graph: Optional[Dict[str, Any]] = None,
     ) -> Tuple[List[int], List[int], List[Tuple[int, int]], List[Tuple[int, int]]]:
         """Return (clear_list, self_blocked_list, neighbor_blocked_list, empty_loc_list)."""
-        clear_list: List[int] = []
-        self_blocked_list: List[int] = []
+        h, w = self.shape
+        if component_graph is not None and max_iter >= h * w:
+            start_comps = component_graph["member_comps"].get(member.id)
+            if not start_comps:
+                return ([], [], [], [])
+            comp_owner = component_graph["comp_owner"]
+            comp_adj_comps = component_graph["comp_adj_comps"]
+            comp_adj_empty = component_graph["comp_adj_empty"]
+
+            clear_list: List[int] = []
+            self_blocked_list: List[int] = []
+            empty_loc_list: List[Tuple[int, int]] = []
+            clear_set: Set[int] = set()
+            self_blocked_set: Set[int] = set()
+            denied_set: Set[int] = set()
+            neighbor_blocked_by_target: Dict[int, Tuple[int, int]] = {}
+            empty_loc_set: Set[Tuple[int, int]] = set()
+            visited_comps: Set[int] = set()
+            allows = self._allows_passage
+            rng = island._rng
+
+            stack: List[int] = []
+            for sc in start_comps:
+                if sc not in visited_comps:
+                    visited_comps.add(sc)
+                    stack.append(sc)
+
+            while stack:
+                cid = stack.pop()
+                land_owner = comp_owner[cid]
+                in_owned = land_owner is member
+
+                empties = comp_adj_empty[cid]
+                if empties:
+                    if len(empties) > 1:
+                        # Pick a random starting offset without copying/shuffling huge lists
+                        off = int(rng.integers(0, len(empties)))
+                        for idx_e in range(len(empties)):
+                            loc = empties[(off + idx_e) % len(empties)]
+                            if loc not in empty_loc_set:
+                                empty_loc_set.add(loc)
+                                empty_loc_list.append(loc)
+                    else:
+                        loc = empties[0]
+                        if loc not in empty_loc_set:
+                            empty_loc_set.add(loc)
+                            empty_loc_list.append(loc)
+
+                nbs = comp_adj_comps[cid]
+                n_nbs = len(nbs)
+                if n_nbs == 0:
+                    continue
+                off_n = int(rng.integers(0, n_nbs)) if n_nbs > 1 else 0
+                for idx_n in range(n_nbs):
+                    ncid = nbs[(off_n + idx_n) % n_nbs]
+                    if ncid in visited_comps:
+                        continue
+                    nb_owner = comp_owner[ncid]
+                    target_id = nb_owner.id
+                    if target_id in self_blocked_set:
+                        continue
+                    if target_id in neighbor_blocked_by_target:
+                        if in_owned:
+                            neighbor_blocked_by_target.pop(target_id, None)
+                            self_blocked_set.add(target_id)
+                            self_blocked_list.append(target_id)
+                        continue
+                    if nb_owner is member or target_id in clear_set:
+                        visited_comps.add(ncid)
+                        stack.append(ncid)
+                        continue
+                    if target_id not in denied_set and allows(nb_owner, member, island, backend=backend):
+                        clear_set.add(target_id)
+                        clear_list.append(target_id)
+                        visited_comps.add(ncid)
+                        stack.append(ncid)
+                    else:
+                        denied_set.add(target_id)
+                        if in_owned:
+                            self_blocked_set.add(target_id)
+                            self_blocked_list.append(target_id)
+                        else:
+                            neighbor_blocked_by_target[target_id] = (land_owner.id, target_id)
+
+            return (
+                clear_list,
+                self_blocked_list,
+                list(neighbor_blocked_by_target.values()),
+                empty_loc_list,
+            )
+
+        clear_list = []
+        self_blocked_list = []
         neighbor_blocked_list: List[Tuple[int, int]] = []
-        empty_loc_list: List[Tuple[int, int]] = []
+        empty_loc_list = []
 
         is_passed = np.zeros(self.shape, dtype=float)
+        denied_set = set()
+        clear_set = set()
+        self_blocked_set = set()
+        neighbor_blocked_by_target = {}
+        empty_loc_set = set()
         for loc in member.owned_land:
             if not bool(self.passable[loc[0], loc[1]]):
                 continue
@@ -395,8 +598,14 @@ class Land:
                 max_iter=max_iter,
                 island=island,
                 backend=backend,
+                denied_set=denied_set,
+                clear_set=clear_set,
+                self_blocked_set=self_blocked_set,
+                neighbor_blocked_by_target=neighbor_blocked_by_target,
+                empty_loc_set=empty_loc_set,
             )
 
+        neighbor_blocked_list = list(neighbor_blocked_by_target.values())
         return (
             clear_list,
             self_blocked_list,

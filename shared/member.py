@@ -65,13 +65,19 @@ class IslandMemberBase(MemberBase):
     _RELATION_SCALES: List[float] = [0.01, 0.01, 0.25]
     _MAX_NEIGHBOR: int = 4
 
-    # Initial state ranges
+    # Initial state ranges (legacy wide vs balanced young-adult founders)
     _INIT_MIN_VIT: float = 10
     _INIT_MAX_VIT: float = 90
     _INIT_MIN_CARGO: float = 0
     _INIT_MAX_CARGO: float = 100
     _INIT_MIN_AGE: int = 10
     _INIT_MAX_AGE: int = 99
+    _BALANCED_INIT_MIN_VIT: float = 60
+    _BALANCED_INIT_MAX_VIT: float = 95
+    _BALANCED_INIT_MIN_CARGO: float = 30
+    _BALANCED_INIT_MAX_CARGO: float = 80
+    _BALANCED_INIT_MIN_AGE: int = 18
+    _BALANCED_INIT_MAX_AGE: int = 45
     _CHILD_VITALITY: float = 50
 
     # Consumption & aging
@@ -108,6 +114,8 @@ class IslandMemberBase(MemberBase):
         id: int,
         surviver_id: int,
         rng: np.random.Generator,
+        *,
+        init_demographics_mode: str = "balanced",
     ) -> None:
         super().__init__(name, id, surviver_id, rng)
         cls = type(self)
@@ -115,23 +123,33 @@ class IslandMemberBase(MemberBase):
         # Territory & cached neighbor lists
         self.owned_land: List[Tuple[int, int]] = []
         self.land_num: int = 0
+        self._cached_land_center: Optional[np.ndarray] = None
+        self._cached_land_center_shape: Optional[Tuple[int, int]] = None
         self.current_clear_list: List[int] = []
         self.current_self_blocked_list: List[int] = []
         self.current_neighbor_blocked_list: List[Tuple[int, int]] = []
         self.current_empty_loc_list: List[Tuple[int, int]] = []
 
         # Core state (RNG draw order preserved for deterministic seeds)
+        use_legacy_demo = str(init_demographics_mode).strip().lower() == "legacy_wide"
+        min_vit = cls._INIT_MIN_VIT if use_legacy_demo else cls._BALANCED_INIT_MIN_VIT
+        max_vit = cls._INIT_MAX_VIT if use_legacy_demo else cls._BALANCED_INIT_MAX_VIT
+        min_cargo = cls._INIT_MIN_CARGO if use_legacy_demo else cls._BALANCED_INIT_MIN_CARGO
+        max_cargo = cls._INIT_MAX_CARGO if use_legacy_demo else cls._BALANCED_INIT_MAX_CARGO
+        min_age = cls._INIT_MIN_AGE if use_legacy_demo else cls._BALANCED_INIT_MIN_AGE
+        max_age = cls._INIT_MAX_AGE if use_legacy_demo else cls._BALANCED_INIT_MAX_AGE
+
         self.productivity: float = float(
             self._rng.uniform(cls._MIN_PRODUCTIVITY, cls._MAX_PRODUCTIVITY)
         )
         self.vitality: float = float(
-            self._rng.uniform(cls._INIT_MIN_VIT, cls._INIT_MAX_VIT)
+            self._rng.uniform(min_vit, max_vit)
         )
         self.cargo: float = float(
-            self._rng.uniform(cls._INIT_MIN_CARGO, cls._INIT_MAX_CARGO)
+            self._rng.uniform(min_cargo, max_cargo)
         )
         self.age: int = int(
-            self._rng.uniform(cls._INIT_MIN_AGE, cls._INIT_MAX_AGE)
+            self._rng.uniform(min_age, max_age)
         )
 
         # Per-round action summary
@@ -238,29 +256,45 @@ class IslandMemberBase(MemberBase):
         )
 
     def center_of_land(self, land: "Land") -> np.ndarray:
-        """Approximate centroid tile minimizing summed squared toroidal distance."""
-        dis_mat = np.zeros((self.land_num, self.land_num))
-        for idx_1, land_1 in enumerate(self.owned_land):
-            for idx_2, land_2 in enumerate(self.owned_land):
-                if idx_1 < idx_2:
-                    d2 = land.distance(land_1, land_2) ** 2
-                    dis_mat[idx_1, idx_2] = d2
-                    dis_mat[idx_2, idx_1] = d2
+        """Approximate centroid tile minimizing summed squared toroidal distance (cached)."""
+        n = self.land_num
+        if n <= 0:
+            return np.array([0, 0])
+        if n == 1:
+            return np.array(self.owned_land[0])
 
-        total_dis = np.sum(dis_mat, axis=0)
+        shape = land.shape
+        cached = getattr(self, "_cached_land_center", None)
+        if cached is not None and getattr(self, "_cached_land_center_shape", None) == shape:
+            return cached.copy()
+
+        h, w = int(shape[0]), int(shape[1])
+        coords = np.asarray(self.owned_land, dtype=np.int64)
+        rs = coords[:, 0]
+        cs = coords[:, 1]
+        dr = (rs[:, None] - rs[None, :]) % h
+        dr = np.minimum(dr, h - dr)
+        dc = (cs[:, None] - cs[None, :]) % w
+        dc = np.minimum(dc, w - dc)
+        total_dis = np.sum(dr * dr + dc * dc, axis=0)
         approxed_center_id = int(np.argmin(total_dis))
-        return np.array(self.owned_land[approxed_center_id])
+        center = np.array(self.owned_land[approxed_center_id])
+        self._cached_land_center = center
+        self._cached_land_center_shape = shape
+        return center.copy()
 
     # ── Territory & resource actions ─────────────────────────────────────────
 
     def acquire_land(self, land_location: Tuple[int, int]) -> None:
         self.owned_land.append(land_location)
         self.land_num += 1
+        self._cached_land_center = None
 
     def discard_land(self, land_location: Tuple[int, int]) -> None:
         assert land_location in self.owned_land, "只能丢弃拥有的土地"
         self.owned_land.remove(land_location)
         self.land_num -= 1
+        self._cached_land_center = None
 
     def produce(self) -> float:
         """Produce cargo based on current land holdings."""

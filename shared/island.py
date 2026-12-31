@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import pickle
 import sys
 from time import time
-from typing import Any, Dict, List, Optional, Tuple, Type, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Type, Union
 
 import numpy as np
 import pandas as pd
@@ -18,18 +19,22 @@ from shared.save import path_decorator
 from shared.settings import name_list
 
 
-def _compute_l1_hellinger_overlap_matrix(relationship: np.ndarray) -> np.ndarray:
-    """Compute exact pairwise L1-normalized Hellinger overlap matrix in O(N^2) via BLAS.
+def _safe_hellinger_term(numer: np.ndarray, l_p: np.ndarray, l_q: np.ndarray) -> np.ndarray:
+    denom = np.sqrt(l_p * l_q)
+    out = np.zeros_like(numer, dtype=np.float64)
+    np.divide(numer, denom, out=out, where=denom > 0.0)
+    return np.clip(out, 0.0, 1.0)
 
-    For every pair (i, j) with i != j, indices i and j are excluded from both vectors
-    BEFORE L1 normalization, matching the exact per-pair formula:
-        (t_rr + t_rc + t_cr + t_cc) / 4.0
-    where each term is sum_{k not in {i, j}} sqrt(max(p_k * q_k, 0)) over L1-normalized
-    row/column vectors, strictly in [0.0, 1.0].
-    """
+
+def _build_l1_hellinger_overlap_state(relationship: np.ndarray) -> Dict[str, Any]:
+    """Compute exact pairwise L1-normalized Hellinger overlap matrix and reusable incremental state."""
     n = relationship.shape[0]
     if n <= 2:
-        return np.zeros((n, n), dtype=np.float64)
+        return {
+            "n": n,
+            "overlap": np.zeros((n, n), dtype=np.float64),
+            "inc_updates": 0,
+        }
 
     mat = np.nan_to_num(np.asarray(relationship, dtype=np.float64), nan=0.0, copy=True)
     np.fill_diagonal(mat, 0.0)
@@ -54,20 +59,308 @@ def _compute_l1_hellinger_overlap_matrix(relationship: np.ndarray) -> np.ndarray
     s_cr = s_rc.T
     s_cc = (p_pos.T @ p_pos) + (p_neg.T @ p_neg)
 
-    def _safe_term(numer: np.ndarray, l_p: np.ndarray, l_q: np.ndarray) -> np.ndarray:
-        denom = np.sqrt(l_p * l_q)
-        out = np.zeros_like(numer, dtype=np.float64)
-        np.divide(numer, denom, out=out, where=denom > 0.0)
-        return np.clip(out, 0.0, 1.0)
+    t1 = _safe_hellinger_term(s_rr, l_u_row, l_v_row)
+    t2 = _safe_hellinger_term(s_rc, l_u_row, l_v_col)
+    t3 = _safe_hellinger_term(s_cr, l_u_col, l_v_row)
+    t4 = _safe_hellinger_term(s_cc, l_u_col, l_v_col)
 
-    t1 = _safe_term(s_rr, l_u_row, l_v_row)
-    t2 = _safe_term(s_rc, l_u_row, l_v_col)
-    t3 = _safe_term(s_cr, l_u_col, l_v_row)
-    t4 = _safe_term(s_cc, l_u_col, l_v_col)
-
-    overlap = (t1 + t2 + t3 + t4) / 4.0
+    overlap = (t1 + t2 + t3 + t4) * 0.25
     np.fill_diagonal(overlap, 0.0)
-    return overlap
+    return {
+        "n": n,
+        "abs_mat": abs_mat,
+        "row_l1": row_l1,
+        "col_l1": col_l1,
+        "p_pos": p_pos,
+        "p_neg": p_neg,
+        "s_rr": s_rr,
+        "s_rc": s_rc,
+        "s_cc": s_cc,
+        "overlap": overlap,
+        "inc_updates": 0,
+    }
+
+
+def _apply_incremental_overlap_edits(
+    state: Dict[str, Any],
+    relationship: np.ndarray,
+    edits: Dict[Tuple[int, int], float],
+) -> None:
+    """Apply exact O(K * N) updates to cached overlap state for K edited off-diagonal entries."""
+    n = state["n"]
+    if n <= 2 or not edits:
+        return
+
+    abs_mat = state["abs_mat"]
+    row_l1 = state["row_l1"]
+    col_l1 = state["col_l1"]
+    p_pos = state["p_pos"]
+    p_neg = state["p_neg"]
+    s_rr = state["s_rr"]
+    s_rc = state["s_rc"]
+    s_cc = state["s_cc"]
+    overlap = state["overlap"]
+
+    dirty_nodes: Set[int] = set()
+    for (r, c), raw_old in edits.items():
+        if r == c or r < 0 or c < 0 or r >= n or c >= n:
+            continue
+        old_v = 0.0 if (raw_old != raw_old) else float(raw_old)
+        raw_new = float(relationship[r, c])
+        new_v = 0.0 if (raw_new != raw_new) else raw_new
+        if new_v == old_v:
+            continue
+
+        old_p = float(p_pos[r, c])
+        old_n = float(p_neg[r, c])
+        new_p = math.sqrt(new_v) if new_v > 0.0 else 0.0
+        new_n = math.sqrt(-new_v) if new_v < 0.0 else 0.0
+        dp = new_p - old_p
+        dn = new_n - old_n
+
+        # Update Gram products using pre-edit p_pos/p_neg so off-diagonal deltas are exact
+        if dp != 0.0 or dn != 0.0:
+            delta_rr = dp * p_pos[:, c] + dn * p_neg[:, c]
+            delta_rr[r] = (new_p * new_p - old_p * old_p) + (new_n * new_n - old_n * old_n)
+            s_rr[r, :] += delta_rr
+            s_rr[:, r] = s_rr[r, :]
+
+            s_rc[r, :] += dp * p_pos[c, :] + dn * p_neg[c, :]
+            s_rc[:, c] += dp * p_pos[:, r] + dn * p_neg[:, r]
+
+            delta_cc = dp * p_pos[r, :] + dn * p_neg[r, :]
+            delta_cc[c] = (new_p * new_p - old_p * old_p) + (new_n * new_n - old_n * old_n)
+            s_cc[c, :] += delta_cc
+            s_cc[:, c] = s_cc[c, :]
+
+            p_pos[r, c] = new_p
+            p_neg[r, c] = new_n
+
+        old_abs = float(abs_mat[r, c])
+        new_abs = abs(new_v)
+        da = new_abs - old_abs
+        if da != 0.0:
+            abs_mat[r, c] = new_abs
+            row_l1[r] = max(0.0, float(row_l1[r]) + da)
+            col_l1[c] = max(0.0, float(col_l1[c]) + da)
+
+        dirty_nodes.add(r)
+        dirty_nodes.add(c)
+
+    if not dirty_nodes:
+        return
+
+    nodes = np.fromiter(dirty_nodes, dtype=np.intp, count=len(dirty_nodes))
+    a_uv = abs_mat[nodes, :]
+    a_vu = abs_mat[:, nodes].T
+
+    l_u_row = np.maximum(row_l1[nodes, None] - a_uv, 0.0)
+    l_u_col = np.maximum(col_l1[nodes, None] - a_vu, 0.0)
+    l_v_row = np.maximum(row_l1[None, :] - a_vu, 0.0)
+    l_v_col = np.maximum(col_l1[None, :] - a_uv, 0.0)
+
+    t1 = _safe_hellinger_term(s_rr[nodes, :], l_u_row, l_v_row)
+    t2 = _safe_hellinger_term(s_rc[nodes, :], l_u_row, l_v_col)
+    t3 = _safe_hellinger_term(s_rc[:, nodes].T, l_u_col, l_v_row)
+    t4 = _safe_hellinger_term(s_cc[nodes, :], l_u_col, l_v_col)
+
+    rows_ov = (t1 + t2 + t3 + t4) * 0.25
+    overlap[nodes, :] = rows_ov
+    overlap[:, nodes] = rows_ov.T
+    overlap[nodes, nodes] = 0.0
+    state["inc_updates"] += len(edits)
+
+
+def _recompute_overlap_for_nodes(state: Dict[str, Any], dirty_nodes: Set[int]) -> None:
+    """Recompute symmetric overlap rows & columns for a set of dirty node indices."""
+    n = state["n"]
+    if n <= 2 or not dirty_nodes:
+        return
+    nodes = np.fromiter(dirty_nodes, dtype=np.intp, count=len(dirty_nodes))
+    abs_mat = state["abs_mat"]
+    row_l1 = state["row_l1"]
+    col_l1 = state["col_l1"]
+    s_rr = state["s_rr"]
+    s_rc = state["s_rc"]
+    s_cc = state["s_cc"]
+    overlap = state["overlap"]
+
+    a_uv = abs_mat[nodes, :]
+    a_vu = abs_mat[:, nodes].T
+
+    l_u_row = np.maximum(row_l1[nodes, None] - a_uv, 0.0)
+    l_u_col = np.maximum(col_l1[nodes, None] - a_vu, 0.0)
+    l_v_row = np.maximum(row_l1[None, :] - a_vu, 0.0)
+    l_v_col = np.maximum(col_l1[None, :] - a_uv, 0.0)
+
+    t1 = _safe_hellinger_term(s_rr[nodes, :], l_u_row, l_v_row)
+    t2 = _safe_hellinger_term(s_rc[nodes, :], l_u_row, l_v_col)
+    t3 = _safe_hellinger_term(s_rc[:, nodes].T, l_u_col, l_v_row)
+    t4 = _safe_hellinger_term(s_cc[nodes, :], l_u_col, l_v_col)
+
+    rows_ov = (t1 + t2 + t3 + t4) * 0.25
+    overlap[nodes, :] = rows_ov
+    overlap[:, nodes] = rows_ov.T
+    overlap[nodes, nodes] = 0.0
+
+
+def _append_overlap_state(
+    state: Dict[str, Any],
+    new_relationship: np.ndarray,
+    appended_num: int,
+) -> Optional[Dict[str, Any]]:
+    """Incrementally grow cached overlap state by `appended_num` members without O(N^3) matmul."""
+    old_n = int(state["n"])
+    new_n = old_n + int(appended_num)
+    if new_n <= 2:
+        return {
+            "n": new_n,
+            "overlap": np.zeros((new_n, new_n), dtype=np.float64),
+            "inc_updates": 0,
+        }
+    if old_n <= 2 or "abs_mat" not in state:
+        return None  # Caller falls back to full build (cheap for tiny N <= 2)
+
+    def _pad2(arr: np.ndarray) -> np.ndarray:
+        out = np.zeros((new_n, new_n), dtype=np.float64)
+        out[:old_n, :old_n] = arr
+        return out
+
+    def _pad1(arr: np.ndarray) -> np.ndarray:
+        out = np.zeros((new_n,), dtype=np.float64)
+        out[:old_n] = arr
+        return out
+
+    grown: Dict[str, Any] = {
+        "n": new_n,
+        "abs_mat": _pad2(state["abs_mat"]),
+        "row_l1": _pad1(state["row_l1"]),
+        "col_l1": _pad1(state["col_l1"]),
+        "p_pos": _pad2(state["p_pos"]),
+        "p_neg": _pad2(state["p_neg"]),
+        "s_rr": _pad2(state["s_rr"]),
+        "s_rc": _pad2(state["s_rc"]),
+        "s_cc": _pad2(state["s_cc"]),
+        "overlap": _pad2(state["overlap"]),
+        "inc_updates": int(state.get("inc_updates", 0)),
+    }
+
+    # Check if appended rows/cols contain any non-zero entries; in births they are all zero.
+    sub_cols = np.nan_to_num(new_relationship[:old_n, old_n:], nan=0.0)
+    sub_rows = np.nan_to_num(new_relationship[old_n:, :old_n], nan=0.0)
+    if np.any(sub_cols != 0.0) or np.any(sub_rows != 0.0):
+        edits: Dict[Tuple[int, int], float] = {}
+        nz_c = np.argwhere(sub_cols != 0.0)
+        for r, c_off in nz_c:
+            edits[(int(r), old_n + int(c_off))] = 0.0
+        nz_r = np.argwhere(sub_rows != 0.0)
+        for r_off, c in nz_r:
+            edits[(old_n + int(r_off), int(c))] = 0.0
+        if len(edits) > max(8, new_n // 2):
+            return None
+        _apply_incremental_overlap_edits(grown, new_relationship, edits)
+    return grown
+
+
+def _drop_overlap_state(
+    state: Dict[str, Any],
+    drop_indices: np.ndarray,
+) -> Optional[Dict[str, Any]]:
+    """Incrementally shrink cached overlap state after dropping `drop_indices` without O(N^3) matmul."""
+    old_n = int(state["n"])
+    drop_arr = np.unique(np.asarray(drop_indices, dtype=np.intp))
+    k = int(drop_arr.size)
+    if k == 0:
+        return state
+    new_n = old_n - k
+    if new_n <= 2:
+        return {
+            "n": new_n,
+            "overlap": np.zeros((new_n, new_n), dtype=np.float64),
+            "inc_updates": 0,
+        }
+    if old_n <= 2 or "abs_mat" not in state:
+        return None
+    if k > max(4, old_n // 4) or int(state.get("inc_updates", 0)) >= 150:
+        return None
+
+    keep_mask = np.ones(old_n, dtype=bool)
+    keep_mask[drop_arr] = False
+    keep = np.nonzero(keep_mask)[0]
+
+    abs_mat_old = state["abs_mat"]
+    p_pos_old = state["p_pos"]
+    p_neg_old = state["p_neg"]
+
+    # Extract dropped rows/cols restricted to surviving indices
+    abs_kd = abs_mat_old[np.ix_(keep, drop_arr)]   # (new_n, k)
+    abs_dk = abs_mat_old[np.ix_(drop_arr, keep)]   # (k, new_n)
+
+    row_l1_new = np.maximum(state["row_l1"][keep] - np.sum(abs_kd, axis=1), 0.0)
+    col_l1_new = np.maximum(state["col_l1"][keep] - np.sum(abs_dk, axis=0), 0.0)
+    row_l1_new[row_l1_new < 1e-12] = 0.0
+    col_l1_new[col_l1_new < 1e-12] = 0.0
+
+    dirty_mask = (np.sum(abs_kd, axis=1) > 0.0) | (np.sum(abs_dk, axis=0) > 0.0)
+    dirty_idx = np.nonzero(dirty_mask)[0]
+
+    s_rr_new = state["s_rr"][np.ix_(keep, keep)].copy()
+    s_rc_new = state["s_rc"][np.ix_(keep, keep)].copy()
+    s_cc_new = state["s_cc"][np.ix_(keep, keep)].copy()
+
+    if dirty_idx.size > 0:
+        p_pos_kd = p_pos_old[np.ix_(keep, drop_arr)]  # (new_n, k)
+        p_neg_kd = p_neg_old[np.ix_(keep, drop_arr)]
+        p_pos_dk = p_pos_old[np.ix_(drop_arr, keep)]  # (k, new_n)
+        p_neg_dk = p_neg_old[np.ix_(drop_arr, keep)]
+
+        # Subtract only on the active dirty x dirty subblock (exact because non-dirty entries are 0)
+        d = dirty_idx
+        p_kd_d = p_pos_kd[d, :]
+        n_kd_d = p_neg_kd[d, :]
+        p_dk_d = p_pos_dk[:, d]
+        n_dk_d = p_neg_dk[:, d]
+
+        sub = np.ix_(d, d)
+        rr_sub = np.maximum(s_rr_new[sub] - (p_kd_d @ p_kd_d.T + n_kd_d @ n_kd_d.T), 0.0)
+        rc_sub = np.maximum(s_rc_new[sub] - (p_kd_d @ p_dk_d + n_kd_d @ n_dk_d), 0.0)
+        cc_sub = np.maximum(s_cc_new[sub] - (p_dk_d.T @ p_dk_d + n_dk_d.T @ n_dk_d), 0.0)
+        rr_sub[rr_sub < 1e-12] = 0.0
+        rc_sub[rc_sub < 1e-12] = 0.0
+        cc_sub[cc_sub < 1e-12] = 0.0
+        s_rr_new[sub] = rr_sub
+        s_rc_new[sub] = rc_sub
+        s_cc_new[sub] = cc_sub
+
+    shrunk: Dict[str, Any] = {
+        "n": new_n,
+        "abs_mat": abs_mat_old[np.ix_(keep, keep)].copy(),
+        "row_l1": row_l1_new,
+        "col_l1": col_l1_new,
+        "p_pos": p_pos_old[np.ix_(keep, keep)].copy(),
+        "p_neg": p_neg_old[np.ix_(keep, keep)].copy(),
+        "s_rr": s_rr_new,
+        "s_rc": s_rc_new,
+        "s_cc": s_cc_new,
+        "overlap": state["overlap"][np.ix_(keep, keep)].copy(),
+        "inc_updates": int(state.get("inc_updates", 0)) + int(dirty_idx.size),
+    }
+
+    if dirty_idx.size > 0:
+        _recompute_overlap_for_nodes(shrunk, set(int(x) for x in dirty_idx))
+    return shrunk
+
+
+def _compute_l1_hellinger_overlap_matrix(relationship: np.ndarray) -> np.ndarray:
+    """Compute exact pairwise L1-normalized Hellinger overlap matrix in O(N^2) via BLAS.
+
+    For every pair (i, j) with i != j, indices i and j are excluded from both vectors
+    BEFORE L1 normalization, matching the exact per-pair formula:
+        (t_rr + t_rc + t_cr + t_cc) / 4.0
+    where each term is sum_{k not in {i, j}} sqrt(max(p_k * q_k, 0)) over L1-normalized
+    row/column vectors, strictly in [0.0, 1.0].
+    """
+    return _build_l1_hellinger_overlap_state(relationship)["overlap"]
 
 
 class IslandBase:
@@ -99,6 +392,8 @@ class IslandBase:
         self.current_members: List[MemberBase] = []
         self.relationship_dict: Dict[str, np.ndarray] = {}
         self._overlap_cache: Optional[Dict[str, np.ndarray]] = None
+        self._overlap_key_state: Dict[str, Dict[str, Any]] = {}
+        self._overlap_pending_edits: Dict[str, Dict[Tuple[int, int], float]] = {}
 
     # ── Member lookups & reference resolution ────────────────────────────────
 
@@ -254,6 +549,29 @@ class IslandBase:
         for sur_id in range(self.current_member_num):
             self.current_members[sur_id].surviver_id = sur_id
 
+    def _flush_pending_overlap_edits_before_resize(self) -> None:
+        """Apply any queued cell edits to `_overlap_key_state` before a population resize."""
+        key_state = getattr(self, "_overlap_key_state", None)
+        pending = getattr(self, "_overlap_pending_edits", None)
+        if not key_state or not pending:
+            return
+        for key in list(pending.keys()):
+            edits = pending.pop(key, None)
+            if not edits:
+                continue
+            state = key_state.get(key)
+            rel = self.relationship_dict.get(key)
+            if (
+                state is None
+                or rel is None
+                or state.get("n") != rel.shape[0]
+                or len(edits) > max(8, rel.shape[0] // 2)
+                or state.get("inc_updates", 0) >= 400
+            ):
+                key_state.pop(key, None)
+                continue
+            _apply_incremental_overlap_edits(state, rel, edits)
+
     def member_list_modify(
         self,
         append: Optional[List[Any]] = None,
@@ -261,30 +579,104 @@ class IslandBase:
         appended_rela_rows: Any = None,
         appended_rela_columns: Any = None,
     ) -> None:
+        key_state = getattr(self, "_overlap_key_state", None)
         if append:
+            if key_state:
+                self._flush_pending_overlap_edits_before_resize()
+            appended_num = len(append)
             self._member_list_append(
                 append=append,
                 appended_rela_rows=appended_rela_rows,
                 appended_rela_columns=appended_rela_columns,
             )
-            self.invalidate_overlap_cache()
+            if key_state:
+                for key in list(key_state.keys()):
+                    rel = self.relationship_dict.get(key)
+                    if rel is None:
+                        key_state.pop(key, None)
+                        continue
+                    grown = _append_overlap_state(key_state[key], rel, appended_num)
+                    if grown is None:
+                        key_state.pop(key, None)
+                    else:
+                        key_state[key] = grown
+            self._overlap_cache = None
         if drop:
+            if key_state:
+                self._flush_pending_overlap_edits_before_resize()
+            drop_sur_ids = np.array([member.surviver_id for member in drop], dtype=np.intp)
             self._member_list_drop(drop=drop)
-            self.invalidate_overlap_cache()
+            if key_state:
+                for key in list(key_state.keys()):
+                    shrunk = _drop_overlap_state(key_state[key], drop_sur_ids)
+                    if shrunk is None:
+                        key_state.pop(key, None)
+                    else:
+                        key_state[key] = shrunk
+            self._overlap_cache = None
 
     # ── Relationship matrix math & vectorized overlap cache ──────────────────
 
-    def invalidate_overlap_cache(self) -> None:
-        """Clear cached pairwise relationship overlap matrices."""
+    def invalidate_overlap_cache(
+        self,
+        key: Optional[str] = None,
+        edited_cell: Optional[Tuple[int, int, float]] = None,
+    ) -> None:
+        """Clear cached pairwise relationship overlap matrices (incrementally when a single cell changed)."""
         self._overlap_cache = None
+        key_state = getattr(self, "_overlap_key_state", None)
+        pending = getattr(self, "_overlap_pending_edits", None)
+        if key_state is None or pending is None:
+            self._overlap_key_state = {}
+            self._overlap_pending_edits = {}
+            return
+        if key is None:
+            key_state.clear()
+            pending.clear()
+            return
+        if key in key_state and edited_cell is not None:
+            r, c, old_val = edited_cell
+            edits = pending.setdefault(key, {})
+            if (r, c) not in edits:
+                edits[(r, c)] = old_val
+        else:
+            key_state.pop(key, None)
+            pending.pop(key, None)
 
     def refresh_overlap_cache(self) -> None:
-        """Precompute exact L1-normalized Hellinger overlap matrices for all relationship keys."""
+        """Precompute or incrementally update exact L1-normalized Hellinger overlap matrices."""
+        key_state = getattr(self, "_overlap_key_state", None)
+        pending = getattr(self, "_overlap_pending_edits", None)
+        if key_state is None or pending is None:
+            key_state = {}
+            pending = {}
+            self._overlap_key_state = key_state
+            self._overlap_pending_edits = pending
+
         cache: Dict[str, np.ndarray] = {}
         for key, relationship in self.relationship_dict.items():
             if relationship is None:
+                key_state.pop(key, None)
+                pending.pop(key, None)
                 continue
-            cache[key] = _compute_l1_hellinger_overlap_matrix(relationship)
+
+            n = relationship.shape[0]
+            state = key_state.get(key)
+            edits = pending.pop(key, None)
+
+            if state is not None and state.get("n") == n:
+                if not edits:
+                    cache[key] = state["overlap"]
+                    continue
+                if n > 2 and len(edits) <= max(8, n // 2) and state.get("inc_updates", 0) < 400:
+                    _apply_incremental_overlap_edits(state, relationship, edits)
+                    cache[key] = state["overlap"]
+                    continue
+
+            new_state = _build_l1_hellinger_overlap_state(relationship)
+            key_state[key] = new_state
+            cache[key] = new_state["overlap"]
+
         self._overlap_cache = cache
 
     def _overlap_of_relations(
@@ -350,17 +742,21 @@ class IslandBase:
         normalize: bool = True,
     ) -> np.ndarray:
         """Compute (optionally tanh-normalized) pairwise relationship matrix entries."""
-        elements = []
-        for relationship in list(self.relationship_dict.values()):
-            elements.append(relationship[principal.surviver_id, object.surviver_id])
-            elements.append(relationship[object.surviver_id, principal.surviver_id])
-
-        arr = np.array(elements, dtype=float)
+        pi = principal.surviver_id
+        oi = object.surviver_id
         if normalize:
             scales = type(principal)._RELATION_SCALES
-            result = arr * np.repeat(scales, 2)
-            return np.tanh(result)
-        return arr
+            out = []
+            for relationship, scale in zip(self.relationship_dict.values(), scales):
+                out.append(math.tanh(float(relationship[pi, oi]) * scale))
+                out.append(math.tanh(float(relationship[oi, pi]) * scale))
+            return np.array(out, dtype=float)
+
+        elements = []
+        for relationship in self.relationship_dict.values():
+            elements.append(relationship[pi, oi])
+            elements.append(relationship[oi, pi])
+        return np.array(elements, dtype=float)
 
     def relationship_modify(
         self,
@@ -375,9 +771,13 @@ class IslandBase:
             self.relationship_dict[relationship_name] = np.full(
                 (self.current_member_num, self.current_member_num), np.nan
             )
+            self.invalidate_overlap_cache(key=relationship_name)
         relationship = self.relationship_dict[relationship_name]
-        relationship[member_1.surviver_id, member_2.surviver_id] += add_value
-        self.invalidate_overlap_cache()
+        r = member_1.surviver_id
+        c = member_2.surviver_id
+        old_val = float(relationship[r, c])
+        relationship[r, c] = old_val + add_value
+        self.invalidate_overlap_cache(key=relationship_name, edited_cell=(r, c, old_val))
 
 
 class GridIslandBase(IslandBase):
@@ -401,9 +801,14 @@ class GridIslandBase(IslandBase):
         land_shape: Tuple[int, int],
         save_path: Optional[str] = None,
         random_seed: Optional[int] = None,
+        *,
+        init_relation_mode: str = "zero",
+        init_demographics_mode: str = "balanced",
     ) -> None:
         super().__init__(init_member_number, random_seed=random_seed)
         cls = type(self)
+        self._init_relation_mode: str = str(init_relation_mode).strip().lower()
+        self._init_demographics_mode: str = str(init_demographics_mode).strip().lower()
 
         # Logging & optional save path (supports headless in-memory runs when save_path is None)
         self._save_path: Optional[str] = None
@@ -429,7 +834,7 @@ class GridIslandBase(IslandBase):
         # Initial members (exact RNG sequence preserved)
         member_cls = cls._MEMBER_CLS
         self.init_members = [
-            member_cls(self._NAME_LIST[i], id=i, surviver_id=i, rng=self._rng)
+            self._make_initial_member(self._NAME_LIST[i], id=i, surviver_id=i)
             for i in range(self.init_member_num)
         ]
         self.all_members = self._backup_member_list(self.init_members)
@@ -450,15 +855,20 @@ class GridIslandBase(IslandBase):
 
         self._after_initial_land_allocation(loc_list)
 
-        # Relationship matrices
+        # Relationship matrices: organic zero initialization by default (matches newborns);
+        # legacy_random preserves historical U(-500, 1000) / U(-30, 30) seeding when requested.
         self.relationship_dict = {
             "victim": None,
             "benefit": None,
             "benefit_land": None,
         }
+        use_legacy_rel = self._init_relation_mode == "legacy_random"
         for key in self.relationship_dict:
-            min_val, max_val = cls._MIN_MAX_INIT_RELATION[key]
-            rela = self._rng.uniform(min_val, max_val, size=(self.init_member_num, self.init_member_num))
+            if use_legacy_rel:
+                min_val, max_val = cls._MIN_MAX_INIT_RELATION[key]
+                rela = self._rng.uniform(min_val, max_val, size=(self.init_member_num, self.init_member_num))
+            else:
+                rela = np.zeros((self.init_member_num, self.init_member_num), dtype=float)
             np.fill_diagonal(rela, np.nan)
             self.relationship_dict[key] = rela
 
@@ -479,6 +889,10 @@ class GridIslandBase(IslandBase):
             k: [0] for k in cls._ACTION_RECORD_KEYS
         }
 
+    def _make_initial_member(self, name: str, id: int, surviver_id: int) -> IslandMemberBase:
+        """Instantiate an initial founder member (override in subclasses to pass extra config)."""
+        return type(self)._MEMBER_CLS(name, id=id, surviver_id=surviver_id, rng=self._rng)
+
     def _after_initial_land_allocation(self, loc_list: List[Tuple[int, int]]) -> None:
         """Hook invoked after initial member tiles are placed (e.g. terrain/landmark generation)."""
 
@@ -498,13 +912,15 @@ class GridIslandBase(IslandBase):
         member.discard_land(location)
 
     def get_neighbors(self) -> None:
+        comp_graph = self.land.build_component_graph()
         for member in self.current_members:
-            self._get_neighbors(member, backend="inner product")
+            self._get_neighbors(member, backend="inner product", component_graph=comp_graph)
 
     def _get_neighbors(
         self,
         member: IslandMemberBase,
         backend: Optional[str] = None,
+        component_graph: Optional[Dict[str, Any]] = None,
     ) -> None:
         (
             member.current_clear_list,
@@ -516,30 +932,34 @@ class GridIslandBase(IslandBase):
             self,
             type(self)._NEIGHBOR_SEARCH_RANGE,
             backend,
+            component_graph=component_graph,
         )
 
     def _maintain_neighbor_list(self, member: IslandMemberBase) -> None:
         """Prune dead neighbors and occupied/impassable tiles from cached neighbor lists."""
+        all_m = self.all_members
         member.current_clear_list = [
             neighbor
             for neighbor in member.current_clear_list
-            if not self.all_members[neighbor].autopsy()
+            if all_m[neighbor].vitality > 0
         ]
         member.current_self_blocked_list = [
             neighbor
             for neighbor in member.current_self_blocked_list
-            if not self.all_members[neighbor].autopsy()
+            if all_m[neighbor].vitality > 0
         ]
         member.current_neighbor_blocked_list = [
             neighbor
             for neighbor in member.current_neighbor_blocked_list
-            if not self.all_members[neighbor[0]].autopsy()
-            and not self.all_members[neighbor[1]].autopsy()
+            if all_m[neighbor[0]].vitality > 0
+            and all_m[neighbor[1]].vitality > 0
         ]
+        land_owner = self.land.owner
+        land_passable = self.land.passable
         member.current_empty_loc_list = [
             loc
             for loc in member.current_empty_loc_list
-            if self.land[loc] is None and bool(self.land.passable[loc])
+            if land_owner[loc] is None and bool(land_passable[loc])
         ]
 
     def _convert_id_list_to_member_list(

@@ -169,12 +169,28 @@ def test_passage_clearance_discovers_neighbors_through_cleared_land():
 
 
 def test_opt_in_learning_mode_runs_and_tracks_profiles():
+    # Pure reward-gradient learning (default learning_heuristics=False) has no strategy profiles
+    cfg_pure = SimulationConfig(
+        init_member_num=14,
+        land_shape=(10, 10),
+        rounds=6,
+        random_seed=55,
+        enable_learning=True,
+    )
+    eng_pure = Engine(config=cfg_pure)
+    assert eng_pure.island.learning_mode == "baldwin"
+    assert all(m.enable_learning is True for m in eng_pure.island.current_members)
+    assert all(m.strategy_profile is None for m in eng_pure.island.current_members)
+    assert len(eng_pure.run()) == 6
+
+    # Opt-in heuristic overlay (learning_heuristics=True) assigns and tracks strategy profiles
     cfg = SimulationConfig(
         init_member_num=14,
         land_shape=(10, 10),
         rounds=12,
         random_seed=55,
         enable_learning=True,
+        learning_heuristics=True,
     )
     engine = Engine(config=cfg)
     assert engine.island.learning_mode == "baldwin"

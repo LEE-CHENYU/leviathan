@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
+import logging
 import math
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -279,6 +280,11 @@ class Member(IslandMemberBase):
             resolved_mode = "baldwin" if parent_1.enable_learning else "none"
 
         use_learning = resolved_mode != "none"
+        use_heuristics = (
+            bool(config.learning_heuristics)
+            if config is not None
+            else bool(getattr(parent_1, "use_learning_heuristics", False))
+        )
         use_free_bounds = (
             bool(config.free_genome_bounds)
             if config is not None
@@ -292,6 +298,7 @@ class Member(IslandMemberBase):
             rng,
             enable_learning=use_learning,
             free_genome_bounds=use_free_bounds,
+            use_learning_heuristics=use_heuristics,
         )
         child.parent_ids = [int(parent_1.id), int(parent_2.id)]
         child.generation = max(parent_1.generation, parent_2.generation) + 1
@@ -351,8 +358,17 @@ class Member(IslandMemberBase):
         rng: np.random.Generator,
         enable_learning: bool = False,
         free_genome_bounds: bool = False,
+        *,
+        use_learning_heuristics: bool = False,
+        init_demographics_mode: str = "balanced",
     ) -> None:
-        super().__init__(name, id, surviver_id, rng)
+        super().__init__(
+            name,
+            id,
+            surviver_id,
+            rng,
+            init_demographics_mode=init_demographics_mode,
+        )
         cls = type(self)
 
         # Lineage, coalition, and ecology tracking
@@ -366,6 +382,8 @@ class Member(IslandMemberBase):
         self.avg_tile_fertility: float = 1.0
         self.free_genome_bounds: bool = bool(free_genome_bounds)
         self.last_decisions: Dict[str, Dict[str, Any]] = {}
+        self.death_record: Optional[Dict[str, Any]] = None
+        self.round_history: Deque[Dict[str, Any]] = deque(maxlen=40)
 
         # Evolutionary gene vectors: innate genome + zero-initialized within-lifetime delta
         n_inputs = len(cls._DECISION_INPUT_NAMES)
@@ -383,11 +401,14 @@ class Member(IslandMemberBase):
             self.learned_params[des_name] = np.zeros(n_inputs, dtype=float)
             self.parameter_dict[des_name] = vec.copy()
 
-        # Optional within-lifetime adaptive learning state
+        # Optional within-lifetime adaptive learning state.
+        # Pure reward-gradient learning (`use_learning_heuristics=False`) never consumes
+        # extra RNG draws or injects strategy-profile / adaptive-scale multipliers at birth.
         self.enable_learning: bool = bool(enable_learning)
+        self.use_learning_heuristics: bool = bool(use_learning_heuristics)
         self.strategy_profile: Optional[str] = (
             str(self._rng.choice(list(cls._STRATEGY_PROFILES.keys())))
-            if self.enable_learning
+            if (self.enable_learning and self.use_learning_heuristics)
             else None
         )
         self.strategy_state: Dict[str, object] = {
@@ -404,7 +425,7 @@ class Member(IslandMemberBase):
             "action_memory": {name: 0.0 for name in cls._DECISION_NAMES},
             "action_efficacy": {name: 0.0 for name in cls._DECISION_NAMES},
         }
-        if self.enable_learning:
+        if self.enable_learning and self.use_learning_heuristics:
             self._apply_profile_scaling()
 
     # ── Ecology & production overrides ───────────────────────────────────────
@@ -426,6 +447,19 @@ class Member(IslandMemberBase):
         yield_amount = float(self.overall_productivity) * float(season_multiplier)
         self.cargo += yield_amount
         return yield_amount
+
+    def spoil_surplus(self, safe_cap: float = 100.0, rate: float = 0.15) -> float:
+        """Perishable surplus food above granary capacity decays gently each round."""
+        r = float(rate)
+        if r <= 0.0:
+            return 0.0
+        cap = max(0.0, float(safe_cap))
+        excess = float(self.cargo) - cap
+        if excess <= 0.0:
+            return 0.0
+        lost = excess * min(1.0, r)
+        self.cargo = max(cap, float(self.cargo) - lost)
+        return float(lost)
 
     # ── Gene utilities & bounds ──────────────────────────────────────────────
 
@@ -596,73 +630,166 @@ class Member(IslandMemberBase):
 
     # ── Programmatic inner-product decision engine ───────────────────────────
 
+    def _fast_decision_inputs_and_score(
+        self,
+        decision_name: str,
+        object: Optional["Member"],
+        island: "Island",
+    ) -> Tuple[float, np.ndarray, Tuple[float, ...]]:
+        """Fast scalar evaluation of the 23 decision inputs and inner product."""
+        cls = type(self)
+        inv_max_prod = 1.0 / cls._MAX_PRODUCTIVITY
+        inv_max_vit = 1.0 / cls._MAX_VITALITY
+        cargo_scale = cls._CARGO_SCALE
+        inv_max_age = 1.0 / cls._MAX_AGE
+        inv_max_nb = 1.0 / cls._MAX_NEIGHBOR
+        tanh = math.tanh
+
+        v0 = self.overall_productivity * inv_max_prod
+        v1 = self.vitality * inv_max_vit
+        v2 = tanh(self.cargo * cargo_scale)
+        v3 = self.age * inv_max_age
+        v4 = tanh(len(self.current_clear_list) * inv_max_nb)
+
+        if object is None:
+            vals = (
+                v0, v1, v2, v3, v4,
+                0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0,
+                0.0, 1.0,
+            )
+            w = self._effective_parameters(decision_name, island, None)
+            score = (
+                float(w[0]) * v0 + float(w[1]) * v1 + float(w[2]) * v2
+                + float(w[3]) * v3 + float(w[4]) * v4 + float(w[22])
+            )
+            return score, w, vals
+
+        assert self is not object, "决策函数中主体和对象不能相同"
+
+        v5 = object.overall_productivity * inv_max_prod
+        v6 = object.vitality * inv_max_vit
+        v7 = tanh(object.cargo * cargo_scale)
+        v8 = object.age * inv_max_age
+        v9 = tanh(len(object.current_clear_list) * inv_max_nb)
+
+        pi = self.surviver_id
+        oi = object.surviver_id
+        cache = getattr(island, "_overlap_cache", None)
+        rel_dict = island.relationship_dict
+        if (
+            cache is not None
+            and pi is not None
+            and oi is not None
+            and pi != oi
+            and len(cache) == 3
+        ):
+            m_v = cache.get("victim")
+            m_b = cache.get("benefit")
+            m_l = cache.get("benefit_land")
+            if (
+                m_v is not None
+                and m_b is not None
+                and m_l is not None
+                and pi < m_v.shape[0]
+                and oi < m_v.shape[1]
+            ):
+                v10 = float(m_v[pi, oi])
+                v11 = float(m_b[pi, oi])
+                v12 = float(m_l[pi, oi])
+            else:
+                v10, v11, v12 = island._overlap_of_relations(self, object)
+        else:
+            v10, v11, v12 = island._overlap_of_relations(self, object)
+
+        if pi is not None and oi is not None and len(rel_dict) == 3:
+            s0, s1, s2 = cls._RELATION_SCALES
+            r_v = rel_dict["victim"]
+            r_b = rel_dict["benefit"]
+            r_l = rel_dict["benefit_land"]
+            v13 = tanh(float(r_v[pi, oi]) * s0)
+            v14 = tanh(float(r_v[oi, pi]) * s0)
+            v15 = tanh(float(r_b[pi, oi]) * s1)
+            v16 = tanh(float(r_b[oi, pi]) * s1)
+            v17 = tanh(float(r_l[pi, oi]) * s2)
+            v18 = tanh(float(r_l[oi, pi]) * s2)
+        else:
+            rels = island._relations_w_normalize(self, object)
+            v13, v14, v15, v16, v17, v18 = (
+                float(rels[0]), float(rels[1]), float(rels[2]),
+                float(rels[3]), float(rels[4]), float(rels[5]),
+            )
+
+        oid = object.id
+        mem = self.interaction_memory
+        recent_help = mem["benefit_received"].get(oid, 0.0) + 2.0 * mem["land_received"].get(oid, 0.0)
+        recent_harm = mem["attack_received"].get(oid, 0.0)
+        inv_rel_scale = 1.0 / cls._RELATION_SCORE_SCALE
+        v19 = tanh(recent_help * inv_rel_scale)
+        v20 = tanh(recent_harm * inv_rel_scale)
+
+        cfg = getattr(island, "config", None)
+        if cfg is None or cfg.color_visible:
+            c1 = self._current_color
+            c2 = object._current_color
+            dr = float(c1[0]) - float(c2[0])
+            dg = float(c1[1]) - float(c2[1])
+            db = float(c1[2]) - float(c2[2])
+            if abs(dr) <= 1e-5 and abs(dg) <= 1e-5 and abs(db) <= 1e-5:
+                v21 = 1.0
+            elif cfg is not None and getattr(cfg, "color_similarity_mode", "exact") == "legacy_rgb":
+                sc = 1.0 - math.sqrt(dr * dr + dg * dg + db * db) / 441.6729559
+                v21 = sc if sc > 0.0 else 0.0
+            else:
+                v21 = 0.0
+        else:
+            v21 = 0.0
+
+        vals = (
+            v0, v1, v2, v3, v4,
+            v5, v6, v7, v8, v9,
+            v10, v11, v12,
+            v13, v14, v15, v16, v17, v18,
+            v19, v20,
+            v21, 1.0,
+        )
+
+        if not (self.enable_learning and getattr(self, "use_learning_heuristics", False)):
+            w = self.parameter_dict.get(decision_name)
+            if w is None or w.shape[0] != 23:
+                w = self._ensure_parameter_length(decision_name)
+        else:
+            w = self._effective_parameters(decision_name, island, object)
+
+        wl = w.tolist()
+        score = (
+            wl[0] * v0 + wl[1] * v1 + wl[2] * v2 + wl[3] * v3 + wl[4] * v4
+            + wl[5] * v5 + wl[6] * v6 + wl[7] * v7 + wl[8] * v8 + wl[9] * v9
+            + wl[10] * v10 + wl[11] * v11 + wl[12] * v12
+            + wl[13] * v13 + wl[14] * v14 + wl[15] * v15 + wl[16] * v16 + wl[17] * v17 + wl[18] * v18
+            + wl[19] * v19 + wl[20] * v20
+            + wl[21] * v21 + wl[22]
+        )
+        return score, w, vals
+
+    def _build_decision_input_vector(
+        self,
+        object: Optional["Member"],
+        island: "Island",
+    ) -> np.ndarray:
+        """Build the 23-element normalized decision input vector."""
+        _, _, vals = self._fast_decision_inputs_and_score("attack", object, island)
+        return np.array(vals, dtype=float)
+
     def _generate_decision_inputs(
         self,
         object: Optional["Member"],
         island: "Island",
     ) -> Dict[str, float]:
-        cls = type(self)
-        input_dict: Dict[str, float] = {
-            "self_productivity": self.overall_productivity / cls._MAX_PRODUCTIVITY,
-            "self_vitality": self.vitality / cls._MAX_VITALITY,
-            "self_cargo": float(np.tanh(self.cargo * cls._CARGO_SCALE)),
-            "self_age": self.age / cls._MAX_AGE,
-            "self_neighbor": float(np.tanh(len(self.current_clear_list) / cls._MAX_NEIGHBOR)),
-        }
-
-        if object is None:
-            for name in cls._DECISION_INPUT_NAMES[5:]:
-                input_dict[name] = 0.0
-            input_dict["same_color"] = 0.0
-            input_dict["bias"] = 1.0
-            return input_dict
-
-        assert self is not object, "决策函数中主体和对象不能相同"
-
-        input_dict["obj_productivity"] = object.overall_productivity / cls._MAX_PRODUCTIVITY
-        input_dict["obj_vitality"] = object.vitality / cls._MAX_VITALITY
-        input_dict["obj_cargo"] = float(np.tanh(object.cargo * cls._CARGO_SCALE))
-        input_dict["obj_age"] = object.age / cls._MAX_AGE
-        input_dict["obj_neighbor"] = float(np.tanh(len(object.current_clear_list) / cls._MAX_NEIGHBOR))
-
-        (
-            input_dict["victim_overlap"],
-            input_dict["benefit_overlap"],
-            input_dict["benefit_land_overlap"],
-        ) = island._overlap_of_relations(self, object)
-
-        (
-            input_dict["victim_passive"],
-            input_dict["victim_active"],
-            input_dict["benefit_passive"],
-            input_dict["benefit_active"],
-            input_dict["benefit_land_passive"],
-            input_dict["benefit_land_active"],
-        ) = island._relations_w_normalize(self, object)
-
-        recent_help = (
-            self.interaction_memory["benefit_received"].get(object.id, 0.0)
-            + 2.0 * self.interaction_memory["land_received"].get(object.id, 0.0)
-        )
-        recent_harm = self.interaction_memory["attack_received"].get(object.id, 0.0)
-        input_dict["recent_help_received"] = float(np.tanh(recent_help / cls._RELATION_SCORE_SCALE))
-        input_dict["recent_harm_received"] = float(np.tanh(recent_harm / cls._RELATION_SCORE_SCALE))
-
-        cfg = getattr(island, "config", None)
-        color_visible = True if cfg is None else bool(cfg.color_visible)
-        if color_visible:
-            rgb_dist = float(
-                np.linalg.norm(
-                    np.asarray(self._current_color, dtype=float)
-                    - np.asarray(object._current_color, dtype=float)
-                )
-            )
-            input_dict["same_color"] = float(max(0.0, 1.0 - rgb_dist / 441.6729559))
-        else:
-            input_dict["same_color"] = 0.0
-
-        input_dict["bias"] = 1.0
-        return input_dict
+        _, _, vals = self._fast_decision_inputs_and_score("attack", object, island)
+        return dict(zip(type(self)._DECISION_INPUT_NAMES, vals))
 
     def _effective_parameters(
         self,
@@ -671,7 +798,7 @@ class Member(IslandMemberBase):
         other: Optional["Member"] = None,
     ) -> np.ndarray:
         base = self._ensure_parameter_length(decision_name)
-        if not self.enable_learning:
+        if not (self.enable_learning and getattr(self, "use_learning_heuristics", False)):
             return base
 
         cls = type(self)
@@ -696,17 +823,16 @@ class Member(IslandMemberBase):
         decision_name: str,
         object: Optional["Member"],
         island: "Island",
-    ) -> Tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+        *,
+        compute_contributions: bool = True,
+    ) -> Tuple[float, np.ndarray, np.ndarray, Optional[np.ndarray]]:
         if object is None and decision_name != "clear":
             raise ValueError("决策需要目标成员，除非是clear动作。")
-        input_dict = self._generate_decision_inputs(object, island)
-        input_vector = np.array(
-            [input_dict[para_name] for para_name in type(self)._DECISION_INPUT_NAMES],
-            dtype=float,
+        score, effective_params, vals = self._fast_decision_inputs_and_score(
+            decision_name, object, island
         )
-        effective_params = self._effective_parameters(decision_name, island, object)
-        contributions = effective_params * input_vector
-        score = float(np.dot(effective_params, input_vector))
+        input_vector = np.array(vals, dtype=float)
+        contributions = (effective_params * input_vector) if compute_contributions else None
 
         if (
             getattr(island, "learning_mode", "none") != "none"
@@ -724,7 +850,17 @@ class Member(IslandMemberBase):
         island: "Island",
     ) -> float:
         """Compute the raw inner-product decision score for (decision_name, object)."""
-        score, _, _, _ = self._evaluate_decision(decision_name, object, island)
+        if object is None and decision_name != "clear":
+            raise ValueError("决策需要目标成员，除非是clear动作。")
+        score, _, vals = self._fast_decision_inputs_and_score(decision_name, object, island)
+        if (
+            getattr(island, "learning_mode", "none") != "none"
+            and hasattr(island, "_record_decision_input")
+        ):
+            target_key = int(object.id) if object is not None else -1
+            island._record_decision_input(
+                self.id, decision_name, target_key, np.array(vals, dtype=float)
+            )
         return score
 
     def decision(
@@ -743,35 +879,49 @@ class Member(IslandMemberBase):
                 f"Evolutionary Member only supports programmatic 'inner product' backend, got: {chosen_backend!r}"
             )
 
+        if object is None and decision_name != "clear":
+            raise ValueError("决策需要目标成员，除非是clear动作。")
+
         if threshold is None:
             threshold = float(getattr(island, "decision_threshold", 1.0))
 
-        score, input_vector, effective_params, contributions = self._evaluate_decision(
+        score, effective_params, vals = self._fast_decision_inputs_and_score(
             decision_name, object, island
         )
         result = bool(score > threshold)
 
+        if (
+            getattr(island, "learning_mode", "none") != "none"
+            and hasattr(island, "_record_decision_input")
+        ):
+            target_key = int(object.id) if object is not None else -1
+            island._record_decision_input(
+                self.id, decision_name, target_key, np.array(vals, dtype=float)
+            )
+
         cur_round = int(getattr(island, "current_round", 0))
         prev = self.last_decisions.get(decision_name)
-        should_store = (
-            result
-            or prev is None
-            or prev.get("round") != cur_round
-            or not prev.get("fired", False)
-        )
+        if prev is None or prev.get("round") != cur_round:
+            should_store = True
+        elif result:
+            should_store = (not prev.get("fired", False)) or (score >= prev.get("score", -1e9))
+        else:
+            should_store = (not prev.get("fired", False)) and (score > prev.get("score", -1e9))
+
         if should_store:
+            wl = effective_params.tolist()
             self.last_decisions[decision_name] = {
                 "round": cur_round,
                 "target_id": int(object.id) if object is not None else None,
                 "score": float(score),
                 "threshold": float(threshold),
                 "fired": bool(result),
-                "inputs": [float(v) for v in input_vector],
-                "weights": [float(w) for w in effective_params],
-                "contributions": [float(c) for c in contributions],
+                "inputs": list(vals),
+                "weights": wl,
+                "contributions": [w * v for w, v in zip(wl, vals)],
             }
 
-        if logger is not None:
+        if logger is not None and logger.isEnabledFor(logging.DEBUG):
             neg = "" if result else "不"
             logger.debug(
                 f"{self}{neg}决定对{object}：{decision_name} (score={score:.3f}, threshold={threshold:.3f})"
@@ -812,7 +962,7 @@ class Member(IslandMemberBase):
         self.strategy_state["recent_land"].append(delta_land)
         if action_counts is not None:
             self.update_action_efficacy(action_counts, scaled_reward)
-        if self.enable_learning:
+        if self.enable_learning and getattr(self, "use_learning_heuristics", False):
             self._update_adaptive_scales(island_context)
             self.update_profile_preferences(scaled_reward, island_context)
         return scaled_reward

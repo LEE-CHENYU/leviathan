@@ -1,12 +1,16 @@
 id: egt-science
 title: 'Big Science Questions: Borders, Tribes, Societies'
 spine:
-- A-01
 - A-02
 - D-01
 - D-02
 appendix:
-- A-03
+- F-07
+- F-08
+- F-09
+- F-10
+- F-11
+- F-12
 - Q-01
 - Q-02
 - Q-03
@@ -17,6 +21,9 @@ appendix:
 - Q-07
 - Q-08
 deferred_clusters:
+- cluster: Pre-Fix V1 Diagnostics
+  reason: Accepted v1 pre-fix diagnostics (F-01..F-06) and superseded A-01 are archived
+    as motivation for the v2 fixes in A-02.
 - cluster: Playable Sandbox Visuals
   reason: Interactive map toys and brushes are grouped separately in the playable-sandbox
     lens.

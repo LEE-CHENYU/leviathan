@@ -427,7 +427,8 @@
 
           <div id="replayBanner" class="replay-pill hidden">
             <span id="replayBannerText" class="tabular">Instant Replay — Round 0</span>
-            <button id="btnReturnLive" class="btn btn-primary btn-xs">Return to Live</button>
+            <button id="btnReplayOpenTrace" type="button" class="btn btn-ghost btn-xs" title="Open the full play-by-play trace for this round">Round Trace</button>
+            <button id="btnReturnLive" type="button" class="btn btn-primary btn-xs">Return to Live</button>
           </div>
         </div>
 
@@ -459,10 +460,18 @@
         <!-- Bottom Chronicle Ticker & Instant Replay Strip -->
         <div class="chronicle-strip panel">
           <div class="chronicle-head">
-            <span class="chronicle-title">Island Chronicle</span>
+            <div class="chronicle-title-wrap">
+              <span class="chronicle-title">Island Chronicle</span>
+              <button id="btnOpenTrace" type="button" class="btn-trace-pill" title="Open Round Trace to inspect every raid, gift, team switch, birth, and death">
+                <span>Trace Log</span>
+                <span id="openTraceCount" class="trace-pill-count tabular hidden">0</span>
+              </button>
+            </div>
             <div class="replay-box">
               <label class="replay-label" for="replaySlider">Instant Replay</label>
+              <button id="btnReplayPrev" type="button" class="btn btn-ghost btn-xs btn-replay-step" title="Step back 1 round ([)" disabled>◀</button>
               <input id="replaySlider" type="range" min="0" max="0" value="0" disabled />
+              <button id="btnReplayNext" type="button" class="btn btn-ghost btn-xs btn-replay-step" title="Step forward 1 round (])" disabled>▶</button>
               <span id="replayRoundLabel" class="replay-round tabular">Live</span>
               <button id="btnReplayLive" type="button" class="btn btn-ghost btn-xs btn-replay-live is-inactive" disabled aria-hidden="true">Live</button>
             </div>
@@ -473,13 +482,27 @@
         </div>
       </section>
 
-      <!-- Right Sidebar: Micro-to-Macro Telemetry -->
+      <!-- Right Sidebar: Micro-to-Macro Telemetry & Forensic Round Trace -->
       <aside class="dock-right">
+        <div class="right-dock-tabs panel" role="tablist" aria-label="Right sidebar view">
+          <button id="rightTabInspector" type="button" class="right-dock-tab active" data-right-tab="inspector" role="tab" aria-selected="true">
+            Inspector
+          </button>
+          <button id="rightTabTrace" type="button" class="right-dock-tab" data-right-tab="trace" role="tab" aria-selected="false">
+            <span>Round Trace</span>
+            <span id="traceTabBadge" class="trace-tab-badge tabular hidden">0</span>
+          </button>
+        </div>
+
+        <div id="rightPanelInspector" class="right-pane active">
         <!-- Glass Brain Inspector Card -->
         <section class="panel sidebar-card brain-card">
           <div class="card-head">
             <h2>Glass Brain</h2>
             <div id="brainHeaderActions" class="brain-head-actions hidden">
+              <button id="btnBrainTrace" type="button" class="btn btn-ghost btn-xs" title="View this creature's full cross-round event history">
+                Trace
+              </button>
               <button id="btnFreezeSpecimen" class="btn btn-accent btn-xs" title="Save this creature into the Specimen Freezer">
                 Freeze
               </button>
@@ -518,7 +541,11 @@
                 <span id="brainStatus" class="status-tag">Alive</span>
               </div>
               <div id="brainLineage" class="lineage-meta tabular">Gen 0 • Age 0</div>
+              <div id="brainUpkeepRow" class="upkeep-pill-row hidden"></div>
             </div>
+
+            <!-- Structured Autopsy Card (shown automatically for deceased creatures) -->
+            <div id="brainAutopsy" class="autopsy-card hidden"></div>
 
             <div class="vital-grid">
               <div class="vital-stat" title="Creature health (0–100)">
@@ -568,6 +595,14 @@
               </div>
             </div>
 
+            <!-- Recent Round-by-Round Health & Activity Log -->
+            <div id="brainHistoryBlock" class="sub-block hidden">
+              <div class="sub-title-row">
+                <span class="sub-title">Recent Rounds (Click to Replay)</span>
+              </div>
+              <div id="brainRoundHistory" class="brain-history-list"></div>
+            </div>
+
             <!-- Expandable Live Gene Splicer -->
             <details id="geneSplicerDetails" class="splicer-box">
               <summary>Live Gene Splicer</summary>
@@ -599,6 +634,45 @@
             <canvas id="scatterCanvas" class="chart-canvas" aria-label="Aggression versus Generosity scatter plot"></canvas>
             <div id="scatterTooltip" class="chart-tooltip hidden"></div>
           </div>
+        </section>
+        </div>
+
+        <!-- Tab 2: Forensic Round Trace & Cross-Round History Explorer -->
+        <section id="rightPanelTrace" class="right-pane trace-panel panel hidden" aria-label="Round Trace and Event History">
+          <div class="trace-header">
+            <div class="trace-nav-row">
+              <button id="btnTracePrev" type="button" class="btn btn-ghost btn-xs" title="Previous round ([)">◀</button>
+              <strong id="traceRoundTitle" class="trace-round-title tabular">Round 0</strong>
+              <button id="btnTraceNext" type="button" class="btn btn-ghost btn-xs" title="Next round (])">▶</button>
+              <button id="btnTraceLive" type="button" class="btn btn-primary btn-xs hidden" title="Return to latest round">Live</button>
+            </div>
+            <div class="trace-scope-group" role="group" aria-label="Trace scope">
+              <button id="traceScopeRound" type="button" class="trace-scope-btn active" data-scope="round">This Round</button>
+              <button id="traceScopeAll" type="button" class="trace-scope-btn" data-scope="all">All Rounds</button>
+            </div>
+          </div>
+
+          <div class="trace-controls">
+            <select id="traceMemberSelect" class="select-input trace-member-select" aria-label="Filter trace by creature">
+              <option value="">All Creatures (Living &amp; Fallen)</option>
+            </select>
+            <div id="traceFilterRow" class="trace-filter-row" role="group" aria-label="Filter by event type"></div>
+          </div>
+
+          <div id="traceDigest" class="trace-digest">Step or play the simulation to inspect every event.</div>
+          <div id="traceDeathsBox" class="trace-deaths-box hidden"></div>
+
+          <div id="traceEventList" class="trace-event-list">
+            <div class="empty-note">No events recorded for this round yet.</div>
+          </div>
+
+          <details id="traceLedgerDetails" class="trace-ledger-details">
+            <summary>
+              <span>Creature Health &amp; Food Ledger</span>
+              <span id="traceLedgerCount" class="count-pill tabular">0</span>
+            </summary>
+            <div id="traceLedgerList" class="trace-ledger-list"></div>
+          </details>
         </section>
       </aside>
     </main>

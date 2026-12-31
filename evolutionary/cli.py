@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
+# Avoid OpenBLAS multi-thread overhead on small population relationship matrices
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import argparse
 from dataclasses import replace
 import json

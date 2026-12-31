@@ -1,18 +1,25 @@
 id: first-experiments
 title: 'Start Here: Quick Fixes to Playable Sandbox'
 spine:
-- A-01
 - A-02
 - D-01
 - V-01
 appendix:
-- A-03
+- F-07
+- F-08
+- F-09
+- F-10
+- F-11
+- F-12
 - D-02
 - Q-01
 - Q-02
 - Q-09
 - Q-10
 deferred_clusters:
+- cluster: Pre-Fix V1 Diagnostics
+  reason: Pre-fix diagnostics (F-01..F-06) and superseded A-01 motivated the v2 fixes
+    now verified in F-07..F-12.
 - cluster: Societies And Geography
   reason: Big picture card D-02 stays visible via V-01; deeper questions Q-03..Q-06
     live in the science lens.

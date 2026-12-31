@@ -28,7 +28,7 @@ Example entry structure (copy, uncomment the fenced block, and fill in real evid
 ## [BT-001] Color-Blind Tribes (Team Colors Ignored by Default)
 
 - **Ruled out:** Creatures cannot see team color yet: _current_color is absent from all 21 inputs when enable_learning=False, any single gift overwrites 100% of color regardless of parameter_influence=0.01, and founder self-betrayal is a no-op reset.
-- **Reconsider when:** A visible same_color input, tunable color_adopt_prob, and fresh traitor color for founders are added (A-03, Q-02).
+- **Reconsider when:** Using `color_visible=True`, tunable `color_adopt_prob`/`color_cooldown`/`color_inertia`, and `fresh_schism_color=True` (implemented in `A-01` / `SimulationConfig`, tested in `Q-02`).
 
 ```yaml backtrack
 id: BT-001
@@ -36,6 +36,7 @@ title: Color-Blind Tribes (Team Colors Ignored by Default)
 regime:
   enable_learning: false
   gene_input_dim: 21
+  preset: classic
 hypothesis: In pure evolution mode, colored clusters on the map mean creatures are
   cooperating based on team color.
 reason_ruled_out: 'Creatures cannot see team color yet: _current_color is absent from
@@ -44,15 +45,14 @@ reason_ruled_out: 'Creatures cannot see team color yet: _current_color is absent
 evidence_refs:
 - evolutionary/member.py
 - evolutionary/island.py
-reconsider_when: A visible same_color input, tunable color_adopt_prob, and fresh traitor
-  color for founders are added (A-03, Q-02).
+reconsider_when: Using color_visible=True, stabilized color adoption, and fresh_schism_color=True (implemented in A-01; Q-02).
 created_at: '2026-12-30T18:10:12+00:00'
 ```
 
 ## [BT-002] Map-Size Distortion and Heavy Birth Scrambling
 
 - **Ruled out:** Shared-history scores blow up on bigger maps (_overlap_of_relations L2 Hellinger sum scales as O(sqrt(N)) with an unparenthesized a + b + c + d / 4 bug), and every birth scrambles all 105 traits by U(-0.4, +0.4), washing out selection.
-- **Reconsider when:** Overlaps are L1-normalized with parenthesized / 4, neighbor counts are clipped, and mutation uses gentle per-trait Gaussian steps (A-03).
+- **Reconsider when:** Using L1-normalized overlaps with parenthesized / 4, `tanh`-clipped neighbor counts, and `mutation_mode="sparse_gaussian"` (implemented in `A-01`).
 
 ```yaml backtrack
 id: BT-002
@@ -60,6 +60,7 @@ title: Map-Size Distortion and Heavy Birth Scrambling
 regime:
   decision_threshold: 1.0
   parameter_fluctuation: 0.4
+  preset: classic
 hypothesis: Current shared-history scoring and birth mutation work cleanly across
   small and large islands.
 reason_ruled_out: Shared-history scores blow up on bigger maps (_overlap_of_relations
@@ -68,15 +69,14 @@ reason_ruled_out: Shared-history scores blow up on bigger maps (_overlap_of_rela
 evidence_refs:
 - shared/island.py
 - evolutionary/member.py
-reconsider_when: Overlaps are L1-normalized with parenthesized / 4, neighbor counts
-  are clipped, and mutation uses gentle per-trait Gaussian steps (A-03).
+reconsider_when: Using L1-normalized overlaps, tanh-clipped neighbor counts, and sparse_gaussian mutation (implemented in A-01).
 created_at: '2026-12-30T18:10:12+00:00'
 ```
 
 ## [BT-003] Rewardless, Cost-Free Raiding and Missed Conquest
 
 - **Ruled out:** Attacking destroys the victim's food without giving loot to the attacker, costs zero energy or retaliation risk, and checks a stale empty-tile list on kill so full maps yield zero immediate land capture (_attack in evolutionary/island.py).
-- **Reconsider when:** SimulationConfig adds tunable loot_efficiency, immediate_conquest, attack_cost, retaliation, and trade_synergy (A-03, Q-05).
+- **Reconsider when:** Using `SimulationConfig` payoff levers `loot_efficiency`, `immediate_conquest`, `attack_cost`, `retaliation_rate`, and `trade_synergy` (implemented in `A-01`, tested in `Q-05`).
 
 ```yaml backtrack
 id: BT-003
@@ -84,14 +84,84 @@ title: Rewardless, Cost-Free Raiding and Missed Conquest
 regime:
   combat_cost: 0.0
   loot_efficiency: 0.0
+  preset: classic
 hypothesis: Current attacks work like real resource raids and territorial conquest.
 reason_ruled_out: Attacking destroys the victim's food without giving loot to the
   attacker, costs zero energy or retaliation risk, and checks a stale empty-tile list
   on kill so full maps yield zero immediate land capture (_attack in evolutionary/island.py).
 evidence_refs:
 - evolutionary/island.py
-reconsider_when: SimulationConfig adds tunable loot_efficiency, immediate_conquest,
-  attack_cost, retaliation, and trade_synergy (A-03, Q-05).
+reconsider_when: Using SimulationConfig payoff levers loot_efficiency, immediate_conquest, attack_cost, retaliation_rate, and trade_synergy (implemented in A-01; Q-05).
 created_at: '2026-12-30T18:10:12+00:00'
 ```
+
+## [BT-004] Small Default Presets (15x15–24x24) as Long-Horizon Baselines
+
+- **Ruled out:** Running current 15x15 or 24x24 presets (`attack_cost=2.0`, `consume`-before-`recover`, random `U(-500, 1000)` founder relations) as multi-hundred-round experimental baselines yields 75%–100% extinction within ~60–100 rounds (only 11.4% survival across 140 preset runs, F-01), while surviving seeds collapse into dense pacifist single-color monocultures (F-03).
+- **Reconsider when:** Combat-before-upkeep lethality and founder nucleation/seeding bottlenecks are fixed, or sweeps run at $L \ge 32$ ($N_0 \ge 64$) after fixing the overlap-cache rebuild wall (F-06).
+
+```yaml backtrack
+id: BT-004
+title: Small Default Presets (15x15-24x24) as Long-Horizon Baselines
+regime:
+  grid_size:
+    max: 24
+  attack_cost:
+    max: 2.0
+  preset: default | modern | silk_road | tribal_wars | mountain_divide | classic
+hypothesis: Current 15x15 and 24x24 presets sustain diverse multi-tribe populations over 250+ rounds.
+reason_ruled_out: 88.6% of 140 preset runs (20 seeds x 7 configs) go extinct within 62-96 rounds due to combat-before-upkeep deaths and finite-size mating nucleation; surviving runs collapse to near-pacifist monoculture (dominant_color_share 0.89-1.00).
+evidence_refs:
+- runs/foundational/stage1_presets.h5#/results/survived
+- runs/foundational/stage2_threshold.h5#/results/survived
+- runs/foundational/stage6_scaling.h5#/results/survived
+reconsider_when: Combat-before-upkeep and early founder bottlenecks are resolved, or sweeps run at L >= 32 after fixing overlap-cache thrashing (F-01, F-03, F-06).
+created_at: '2026-12-31T00:15:00+00:00'
+```
+
+## [BT-005] Uncleaned Learning Modes for Baldwin-vs-Selection Science (Q-04)
+
+- **Ruled out:** Running current `learning_mode="baldwin"` or `"lamarckian"` to test Baldwin genetic assimilation vs pure selection (`Q-04`) is confounded by two implementation bugs: colonization (`_expand`, `immediate_conquest`) is logged under `round_action_dict["clear"]`, driving `learned_params["clear"]` 5× more negative than other actions and collapsing Lamarckian survival to 8%, while hardcoded `_STRATEGY_PROFILES` / `_target_scale` / `_update_adaptive_scales` multipliers shift round-1 behavior by +26% before a single gradient update occurs (F-05).
+- **Reconsider when:** Colonization is separated from `clear` reward updates and pure gradient learning is cleanly decoupled from hardcoded strategy heuristics.
+
+```yaml backtrack
+id: BT-005
+title: Uncleaned Learning Modes for Baldwin-vs-Selection Science
+regime:
+  learning_mode: baldwin | lamarckian
+hypothesis: Current learning_mode cleanly isolates within-lifetime reward-gradient learning from pure selection.
+reason_ruled_out: Colonization events record under round_action_dict['clear'] and trigger repeated negative reward updates (clear learned L2 norm -0.49 Baldwin, -0.58 Lamarckian, crashing Lamarckian survival to 8%), and hardcoded heuristics alter round-1 benefit_rate by +26% at zero gradient steps.
+evidence_refs:
+- runs/foundational/stage5_evolution.h5#/results/end_learned
+- runs/foundational/verify_large_and_heuristics.h5
+reconsider_when: Colonization is decoupled from clear learning updates and hardcoded profile/target scaling is separated into an explicit switch (F-05, Q-04).
+created_at: '2026-12-31T00:15:00+00:00'
+```
+
+## [BT-006] Pre-Fix V1 Default Initial Conditions and Engine Artifacts (Superseded by A-02)
+
+- **Ruled out:** Running the pre-fix v1 default combination (`init_relation_mode="legacy_random"` with $U(-500, 1000)$ founder memories, `init_demographics_mode="legacy_wide"` spanning ages 10–99, `recover_before_upkeep=False`, Euclidean RGB `color_similarity_mode="legacy_rgb"`, majority-biased `birth_color_mode="majority_parent"`, `_expand` logged under `"clear"`, coupled learning heuristics, and per-birth/death full overlap-cache wipes) as our active research baseline produces severe demographic, color, learning, and compute artifacts (`F-01`–`F-06`).
+- **Reconsider when:** Explicitly invoking the `classic` preset or individual legacy config switches (`init_relation_mode="legacy_random"`, `recover_before_upkeep=False`, `color_similarity_mode="legacy_rgb"`, `birth_color_mode="majority_parent"`, `learning_heuristics=True`) for controlled backward-compatibility ablations against `A-02`.
+
+```yaml backtrack
+id: BT-006
+title: Pre-Fix V1 Default Initial Conditions and Engine Artifacts
+regime:
+  engine_version: v1_pre_fix
+  init_relation_mode: legacy_random
+  init_demographics_mode: legacy_wide
+  recover_before_upkeep: false
+  color_similarity_mode: legacy_rgb
+  birth_color_mode: majority_parent
+hypothesis: Pre-fix v1 defaults provide a clean baseline for studying open borders, team colors, evolution, and lifetime learning.
+reason_ruled_out: Pre-fix v1 defaults combine 88.6% preset extinction from combat-before-upkeep lethality (F-01), a 35x founder-to-offspring memory cliff (F-02), an 82% majority-team birth ratchet plus 0.453 stranger RGB similarity (F-03), expand-to-clear learning collapse and +26% round-1 heuristic bias (F-05), and 1.2-1.6 FPS overlap-cache rebuild stalls on 40x40 maps (F-06).
+evidence_refs:
+- runs/foundational/stage1_presets.h5
+- runs/foundational/stage4_colors.h5
+- runs/foundational/stage5_evolution.h5
+- runs/foundational/stage6_scaling.h5
+reconsider_when: Running controlled legacy ablations via SimulationConfig.preset('classic') or explicit v1 switches against the v2 baseline (A-02).
+created_at: '2026-12-31T02:45:00+00:00'
+```
+
 
