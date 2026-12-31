@@ -122,3 +122,17 @@ def test_shared_and_evolutionary_have_zero_llm_imports():
 def test_path_decorator():
     assert path_decorator("/tmp/foo") == "/tmp/foo/"
     assert path_decorator("/tmp/foo/") == "/tmp/foo/"
+
+
+def test_simulation_logs_are_isolated_by_run_directory(tmp_path):
+    first = GridIslandBase(4, (6, 6), save_path=str(tmp_path / "first"), random_seed=1)
+    second = GridIslandBase(4, (6, 6), save_path=str(tmp_path / "second"), random_seed=1)
+    headless = GridIslandBase(4, (6, 6), random_seed=1)
+    first._logger.info("first event")
+    second._logger.info("second event")
+    headless._logger.info("headless event")
+    for own, other in (("first", "second"), ("second", "first")):
+        text = (tmp_path / own / "log.txt").read_text()
+        assert f"{own} event" in text
+        assert f"{other} event" not in text
+        assert "headless event" not in text

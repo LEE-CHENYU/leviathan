@@ -812,7 +812,12 @@ class GridIslandBase(IslandBase):
 
         # Logging & optional save path (supports headless in-memory runs when save_path is None)
         self._save_path: Optional[str] = None
-        self._logger = logging.getLogger(f"{cls.__module__}.{cls.__name__}")
+        # A class-wide file handler would send every subsequent island's events
+        # to previous runs, including temporary directories already removed.
+        logger_name = f"{cls.__module__}.{cls.__name__}"
+        if save_path:
+            logger_name = f"{os.path.abspath(save_path)}:{logger_name}"
+        self._logger = logging.getLogger(logger_name)
         self._logger.setLevel(logging.INFO)
         if save_path:
             os.makedirs(save_path, exist_ok=True)
