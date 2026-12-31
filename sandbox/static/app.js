@@ -454,7 +454,9 @@ class SandboxApp {
               )}</option>`
           )
           .join('');
-        if (current) sel.value = current;
+        if (state.presets.some((p) => p.id === current)) sel.value = current;
+        const terrain = sel.selectedOptions[0]?.dataset.terrain;
+        if (terrain) $('terrainSelect').value = terrain;
       }
     }
     if (Array.isArray(state.freezer)) {
@@ -780,6 +782,7 @@ class SandboxApp {
 
     const colorVisible = meta.laws?.color_visible !== false;
     this.muller.setColorVisible?.(colorVisible);
+    const lineageColors = meta.laws?.color_schisms === false && meta.laws?.color_adopt_prob === 0;
 
     // Sync playback indicators (ignore stale in-flight WS frames older than latest control ack)
     if (!isReplay) {
@@ -810,10 +813,13 @@ class SandboxApp {
     const popCount = m.population ?? (meta.agents?.length || 0);
     setText('kpiRound', String(frame.round));
     setText('kpiPop', String(popCount));
+    setText('kpiColorGroupsLabel', lineageColors ? 'Lineages' : 'Teams');
     setText(
       'kpiTeams',
-      colorVisible ? String(m.color_groups ?? (meta.clade_shares?.length || 0)) : 'Off'
+      colorVisible || lineageColors ? String(m.color_groups ?? (meta.clade_shares?.length || 0)) : 'Off'
     );
+    setText('mullerTitle', lineageColors ? 'Lineage History' : 'Empire History');
+    setText('mullerHint', lineageColors ? 'Lineage share · hover to focus' : 'Team share · hover to focus');
     setText('kpiOpen', `${Math.round((m.clear_density || 0) * 100)}%`);
     setText('kpiSeason', `${Math.round((m.season_multiplier || 1) * 100)}%`);
 
@@ -1660,8 +1666,8 @@ class SandboxApp {
   /* ============================ World Setup & Laws ============================ */
 
   _launchNewWorld() {
-    const preset = $('presetSelect').value || 'modern';
-    const terrain = $('terrainSelect').value || 'oases';
+    const preset = $('presetSelect').value || 'minimal';
+    const terrain = $('terrainSelect').value;
     const seed = parseInt($('seedInput').value, 10);
     const dim = parseInt($('sizeSelect').value, 10) || 24;
     const members = dim <= 18 ? 24 : dim >= 32 ? 52 : 36;

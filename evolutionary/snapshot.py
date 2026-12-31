@@ -218,6 +218,9 @@ def _extract_laws(island: Any) -> Dict[str, Any]:
 
     return {
         "color_visible": bool(_cfg("color_visible", True)),
+        "color_schisms": bool(_cfg("color_schisms", True)),
+        "direct_memory_only": bool(_cfg("direct_memory_only", False)),
+        "adjacent_reproduction": bool(_cfg("adjacent_reproduction", False)),
         "loot_efficiency": _safe_float(_cfg("loot_efficiency", 0.75), 0.75),
         "attack_cost": _safe_float(_cfg("attack_cost", 2.0), 2.0),
         "retaliation_rate": _safe_float(_cfg("retaliation_rate", 0.25), 0.25),
@@ -776,6 +779,7 @@ def inspect_member(
 
     # Format latest decision traces with plain-English top reasons sorted by abs(contribution)
     input_names: List[str] = list(getattr(type(member), "_DECISION_INPUT_NAMES", Member._DECISION_INPUT_NAMES))
+    inactive_indices = set(cfg.inactive_input_indices()) if cfg is not None else set()
     raw_last = getattr(member, "last_decisions", {}) or {}
     last_decisions_out: Dict[str, Dict[str, Any]] = {}
 
@@ -798,6 +802,8 @@ def inspect_member(
         reasons: List[Dict[str, Any]] = []
         n_dim = min(len(input_names), len(contribs))
         for idx in range(n_dim):
+            if idx in inactive_indices:
+                continue
             in_name = input_names[idx]
             w_val = weights_list[idx] if idx < len(weights_list) else 0.0
             c_val = _safe_float(contribs[idx], 0.0)
@@ -894,7 +900,7 @@ def inspect_member(
             if in_name not in input_names:
                 continue
             idx = input_names.index(in_name)
-            if idx >= len(vec):
+            if idx >= len(vec) or idx in inactive_indices:
                 continue
             if free_bounds:
                 lo, hi = -1.0, 1.0

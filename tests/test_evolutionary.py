@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from evolutionary import Analyzer, Engine, Island, Member, SimulationConfig, Tracer
+from evolutionary.cli import build_config_from_args, build_parser
 from evolutionary.cli import main as cli_main
 
 
@@ -270,6 +271,15 @@ def test_simulation_config_presets(preset_name):
 def test_simulation_config_unknown_preset_raises():
     with pytest.raises(ValueError):
         SimulationConfig.preset("nonexistent_preset_xyz")
+
+
+def test_cli_default_preset_and_explicit_override():
+    parser = build_parser()
+    default = build_config_from_args(parser.parse_args(["--rounds", "3"]))
+    assert default == SimulationConfig.preset("minimal", rounds=3)
+
+    explicit = build_config_from_args(parser.parse_args(["--preset", "modern", "--members", "10"]))
+    assert explicit == SimulationConfig.preset("modern", rounds=50, init_member_num=10)
 
 
 def test_cli_json_output(capsys):

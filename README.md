@@ -37,32 +37,41 @@ leviathan/
 
 ## 1. Evolutionary Leviathan (Non-LLM)
 
-No API keys, LLM calls, or servers needed. Each agent carries 5 continuous gene vectors (`attack`, `offer`, `reproduce`, `clear`, `offer_land`) over 21 normalized self/target/relationship features. Genes evolve via reproduction with mutation and cultural absorption on gifts/land offers, while coalition colors track emergent group formation.
+Each creature carries heritable decision weights for raids, gifts, reproduction, passage, and land transfers. The CLI and Playable Sandbox default to Minimal Island, where creatures respond to their own condition, their neighbor's condition, and their history with that neighbor. Genes evolve through reproduction and mutation. Gifts transfer food, and map colors show ancestry.
 
 ### CLI Quick Start
 
 ```bash
-# Pure evolutionary selection (default)
+# Minimal Island
 python scripts/run_evolutionary.py --members 30 --land 15x15 --rounds 100 --seed 42
 
 # Or via module entrypoint
 python -m evolutionary.cli --members 30 --land 15x15 --rounds 100 --seed 42
 
-# Opt-in within-lifetime adaptive learning + strategy profiles
-python -m evolutionary.cli --members 30 --land 15x15 --rounds 100 --seed 42 --learning
+# Modern Balanced with opt-in within-lifetime learning
+python -m evolutionary.cli --preset modern --members 30 --land 15x15 --rounds 100 --seed 42 --learning
 ```
+
+### Playable Sandbox
+
+```bash
+# Open http://127.0.0.1:8050/ after launch
+python scripts/run_sandbox.py --paused
+```
+
+Use **World Preset** to launch any of the other islands, or select one on startup with `--preset modern`, `--preset silk_road`, `--preset tribal_wars`, `--preset mountain_divide`, or `--preset classic`.
 
 ### Python Quick Start
 
 ```python
 from evolutionary import Engine, SimulationConfig, Analyzer
 
-config = SimulationConfig(
+config = SimulationConfig.preset(
+    "minimal",
     init_member_num=30,
     land_shape=(15, 15),
     rounds=100,
     random_seed=42,
-    enable_learning=False,
 )
 engine = Engine(config=config)
 engine.run()

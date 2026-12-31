@@ -65,8 +65,8 @@
             <span class="kpi-label">Alive</span>
             <span id="kpiPop" class="kpi-value tabular">0</span>
           </div>
-          <div class="kpi-pill" title="Distinct team colors active now">
-            <span class="kpi-label">Teams</span>
+          <div class="kpi-pill" title="Distinct colors among living creatures">
+            <span id="kpiColorGroupsLabel" class="kpi-label">Lineages</span>
             <span id="kpiTeams" class="kpi-value tabular">0</span>
           </div>
           <div class="kpi-pill" title="Share of neighbor pairs allowing open passage">
@@ -196,11 +196,12 @@
             <label class="field-stack" for="presetSelect">
               <span class="field-label">World Preset</span>
               <select id="presetSelect" class="select-input">
-                <option value="modern">Modern Balanced</option>
-                <option value="silk_road">Silk Roads</option>
-                <option value="tribal_wars">Tribal Wars</option>
-                <option value="mountain_divide">Mountain Divide</option>
-                <option value="classic">Legacy Classic</option>
+                <option value="minimal" data-terrain="oases">Minimal Island</option>
+                <option value="modern" data-terrain="oases">Modern Balanced</option>
+                <option value="silk_road" data-terrain="flat">Silk Roads</option>
+                <option value="tribal_wars" data-terrain="flat">Tribal Wars</option>
+                <option value="mountain_divide" data-terrain="mountain_split">Mountain Divide</option>
+                <option value="classic" data-terrain="flat">Legacy Classic</option>
               </select>
             </label>
 
@@ -258,12 +259,12 @@
 
             <label class="toggle-row" title="Raiders immediately claim a conquered neighbor's tile">
               <span>Instant Land Grab</span>
-              <input id="law_immediate_conquest" type="checkbox" data-law="immediate_conquest" />
+              <input id="law_immediate_conquest" type="checkbox" data-law="immediate_conquest" checked />
             </label>
 
             <label class="toggle-row" title="Allow any instinct to evolve freely between friendly and hostile">
               <span>Unconstrained Mind</span>
-              <input id="law_free_genome_bounds" type="checkbox" data-law="free_genome_bounds" />
+              <input id="law_free_genome_bounds" type="checkbox" data-law="free_genome_bounds" checked />
             </label>
 
             <label class="field-stack" for="law_learning_mode" title="Whether creatures adapt during their own lifetime and pass lessons to children">
@@ -302,25 +303,25 @@
             <div class="law-slider-row" title="Extra food created by peaceful trade gifts">
               <div class="field-row">
                 <label for="law_trade_synergy">Trade Bonus</label>
-                <span id="val_trade_synergy" class="tabular">1.15×</span>
+                <span id="val_trade_synergy" class="tabular">1.00×</span>
               </div>
-              <input id="law_trade_synergy" type="range" min="1.0" max="1.6" step="0.05" value="1.15" data-law="trade_synergy" />
+              <input id="law_trade_synergy" type="range" min="1.0" max="1.6" step="0.05" value="1.0" data-law="trade_synergy" />
             </div>
 
             <div class="law-slider-row" title="How strongly receiving a gift persuades a neighbor toward the giver's outlook">
               <div class="field-row">
                 <label for="law_parameter_influence">Gift Persuasion</label>
-                <span id="val_parameter_influence" class="tabular">0.05</span>
+                <span id="val_parameter_influence" class="tabular">0.00</span>
               </div>
-              <input id="law_parameter_influence" type="range" min="0" max="0.25" step="0.01" value="0.05" data-law="parameter_influence" />
+              <input id="law_parameter_influence" type="range" min="0" max="0.25" step="0.01" value="0" data-law="parameter_influence" />
             </div>
 
             <div class="law-slider-row" title="Chance that a gift receiver adopts the giver's team banner">
               <div class="field-row">
                 <label for="law_color_adopt_prob">Team Color Pull</label>
-                <span id="val_color_adopt_prob" class="tabular">100%</span>
+                <span id="val_color_adopt_prob" class="tabular">0%</span>
               </div>
-              <input id="law_color_adopt_prob" type="range" min="0" max="1" step="0.05" value="1.0" data-law="color_adopt_prob" />
+              <input id="law_color_adopt_prob" type="range" min="0" max="1" step="0.05" value="0" data-law="color_adopt_prob" />
             </div>
 
             <div class="law-slider-row" title="Minimum rounds a creature keeps its team banner before gifts can pull it to another team">
@@ -342,9 +343,9 @@
             <div class="law-slider-row" title="Strength of recurring harvest booms and lean winters">
               <div class="field-row">
                 <label for="law_seasonal_amplitude">Seasons</label>
-                <span id="val_seasonal_amplitude" class="tabular">15%</span>
+                <span id="val_seasonal_amplitude" class="tabular">0%</span>
               </div>
-              <input id="law_seasonal_amplitude" type="range" min="0" max="0.45" step="0.05" value="0.15" data-law="seasonal_amplitude" />
+              <input id="law_seasonal_amplitude" type="range" min="0" max="0.45" step="0.05" value="0" data-law="seasonal_amplitude" />
             </div>
 
             <div class="law-slider-row" title="Higher hesitation makes creatures slower to raid, trade, or open borders">
@@ -382,8 +383,8 @@
         <!-- Lens & Overlay Bar -->
         <div class="lens-bar">
           <div id="lensGroup" class="lens-pills" role="group" aria-label="Map lenses">
-            <button class="lens-pill active" data-lens="empires" title="See team territories, borders, and creature homes (Key 1)">
-              <kbd>1</kbd> Empires &amp; Borders
+            <button class="lens-pill active" data-lens="empires" title="See territories, borders, and creature homes (Key 1)">
+              <kbd>1</kbd> Territories &amp; Borders
             </button>
             <button class="lens-pill" data-lens="silk_roads" title="Highlight open-border trade corridors and hubs (Key 2)">
               <kbd>2</kbd> Silk Roads
@@ -615,11 +616,11 @@
         <!-- Muller Family-Ribbon Empire History Chart -->
         <section class="panel sidebar-card chart-card">
           <div class="card-head">
-            <h2>Empire History</h2>
-            <span id="mullerHint" class="card-sub">Team share · hover to focus</span>
+            <h2 id="mullerTitle">Lineage History</h2>
+            <span id="mullerHint" class="card-sub">Lineage share · hover to focus</span>
           </div>
           <div class="chart-wrap muller-wrap">
-            <canvas id="mullerCanvas" class="chart-canvas" aria-label="Empire share over time"></canvas>
+            <canvas id="mullerCanvas" class="chart-canvas" aria-label="Population share by color over time"></canvas>
             <div id="mullerTooltip" class="chart-tooltip hidden"></div>
           </div>
         </section>

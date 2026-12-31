@@ -158,6 +158,7 @@ class Island(GridIslandBase):
         use_heuristics = bool(self.config.learning_heuristics)
         lr = float(self.config.learning_rate)
         for member in self.init_members:
+            member._display_config = self.config
             member.use_learning_heuristics = use_heuristics
             member.learning_rate = lr
         if self.enable_learning:
@@ -191,6 +192,7 @@ class Island(GridIslandBase):
         self._round_synergy_volume: Dict[int, float] = {}
         self._round_parental_credit: Dict[int, List[float]] = {}
         self._static_clear_matrix: Optional[np.ndarray] = None
+        self.last_changed_permissions = 0
         self._color_phase_buffer: Optional[Dict[str, Any]] = None
 
         # Macro statistics & emergent-order history
@@ -746,21 +748,23 @@ class Island(GridIslandBase):
     # ── Overlap cache, vectorized scoring & neighbor discovery ───────────────
 
     def _ensure_overlap_cache(self) -> None:
-        if self.config.use_overlap_cache and self._overlap_cache is None and self.current_member_num > 2:
+        if (not self.config.direct_memory_only and self.config.use_overlap_cache
+                and self._overlap_cache is None and self.current_member_num > 2):
             self.refresh_overlap_cache()
 
     def _build_clear_fast_ctx(self) -> Optional[Dict[str, Any]]:
         """Precompute exact vectorized (N, N) static part of `clear` decision scores for get_neighbors()."""
         members = self.current_members
         n = len(members)
-        if n < 8 or not self.config.use_overlap_cache:
+        direct = self.config.direct_memory_only
+        if not direct and (n < 8 or not self.config.use_overlap_cache):
             return None
         if self.enable_learning and bool(self.config.learning_heuristics):
             return None
         self._ensure_overlap_cache()
         cache = self._overlap_cache
         rel = self.relationship_dict
-        if cache is None or len(cache) != 3 or len(rel) != 3:
+        if (not direct and (cache is None or len(cache) != 3)) or len(rel) != 3:
             return None
 
         inv_prod = 1.0 / Member._MAX_PRODUCTIVITY
@@ -787,15 +791,18 @@ class Island(GridIslandBase):
             if w is None or w.shape[0] != 23:
                 w = m._ensure_parameter_length("clear")
             W[i, :] = w
+        if direct:
+            W[:, self.config.inactive_input_indices()] = 0.0
 
         # Self terms (0..3 + bias 22) and target state terms (5..8)
         self_term = np.sum(W[:, 0:4] * s_mat, axis=1) + W[:, 22]  # (N,)
         scores = self_term[:, None] + (W[:, 5:9] @ s_mat.T)       # (N, N)
 
         # Pairwise overlaps (10..12)
-        scores += W[:, 10:11] * cache["victim"]
-        scores += W[:, 11:12] * cache["benefit"]
-        scores += W[:, 12:13] * cache["benefit_land"]
+        if not direct:
+            scores += W[:, 10:11] * cache["victim"]
+            scores += W[:, 11:12] * cache["benefit"]
+            scores += W[:, 12:13] * cache["benefit_land"]
 
         # Pairwise cumulative relationships (13..18)
         rv = np.tanh(np.nan_to_num(rel["victim"], nan=0.0) * s0)
@@ -806,30 +813,31 @@ class Island(GridIslandBase):
         scores += W[:, 17:18] * rl + W[:, 18:19] * rl.T
 
         # Sparse recent interaction memory (19..20)
-        r_help = np.zeros((n, n), dtype=np.float64)
-        r_harm = np.zeros((n, n), dtype=np.float64)
-        for i, m in enumerate(members):
-            mem = m.interaction_memory
-            br = mem["benefit_received"]
-            lr = mem["land_received"]
-            ar = mem["attack_received"]
-            if br:
-                for oid, val in br.items():
-                    j = id_to_idx.get(oid)
-                    if j is not None:
-                        r_help[i, j] += float(val)
-            if lr:
-                for oid, val in lr.items():
-                    j = id_to_idx.get(oid)
-                    if j is not None:
-                        r_help[i, j] += 2.0 * float(val)
-            if ar:
-                for oid, val in ar.items():
-                    j = id_to_idx.get(oid)
-                    if j is not None:
-                        r_harm[i, j] = float(val)
-        scores += W[:, 19:20] * np.tanh(r_help * inv_rel_score)
-        scores += W[:, 20:21] * np.tanh(r_harm * inv_rel_score)
+        if not direct:
+            r_help = np.zeros((n, n), dtype=np.float64)
+            r_harm = np.zeros((n, n), dtype=np.float64)
+            for i, m in enumerate(members):
+                mem = m.interaction_memory
+                br = mem["benefit_received"]
+                lr = mem["land_received"]
+                ar = mem["attack_received"]
+                if br:
+                    for oid, val in br.items():
+                        j = id_to_idx.get(oid)
+                        if j is not None:
+                            r_help[i, j] += float(val)
+                if lr:
+                    for oid, val in lr.items():
+                        j = id_to_idx.get(oid)
+                        if j is not None:
+                            r_help[i, j] += 2.0 * float(val)
+                if ar:
+                    for oid, val in ar.items():
+                        j = id_to_idx.get(oid)
+                        if j is not None:
+                            r_harm[i, j] = float(val)
+            scores += W[:, 19:20] * np.tanh(r_help * inv_rel_score)
+            scores += W[:, 20:21] * np.tanh(r_harm * inv_rel_score)
 
         # Team color similarity (21)
         if self.config.color_visible:
@@ -879,7 +887,8 @@ class Island(GridIslandBase):
         v1 = member.vitality * inv_vit
         v2 = math.tanh(member.cargo * cargo_scale)
         v3 = member.age * inv_age
-        v4 = math.tanh(len(member.current_clear_list) * inv_nb)
+        direct = self.config.direct_memory_only
+        v4 = 0.0 if direct else math.tanh(len(member.current_clear_list) * inv_nb)
         self_bias = (
             float(w[0]) * v0 + float(w[1]) * v1 + float(w[2]) * v2
             + float(w[3]) * v3 + float(w[4]) * v4 + float(w[22])
@@ -905,6 +914,9 @@ class Island(GridIslandBase):
             v6[idx] = o.vitality * inv_vit
             v7[idx] = tanh(o.cargo * cargo_scale)
             v8[idx] = o.age * inv_age
+            if direct:
+                v9[idx] = v19[idx] = v20[idx] = 0.0
+                continue
             v9[idx] = tanh(len(o.current_clear_list) * inv_nb)
             oid = o.id
             rh = br.get(oid, 0.0) + 2.0 * lr.get(oid, 0.0)
@@ -919,9 +931,10 @@ class Island(GridIslandBase):
             + float(w[19]) * v19 + float(w[20]) * v20
         )
 
-        scores += float(w[10]) * cache["victim"][pi, oi_arr]
-        scores += float(w[11]) * cache["benefit"][pi, oi_arr]
-        scores += float(w[12]) * cache["benefit_land"][pi, oi_arr]
+        if not direct:
+            scores += float(w[10]) * cache["victim"][pi, oi_arr]
+            scores += float(w[11]) * cache["benefit"][pi, oi_arr]
+            scores += float(w[12]) * cache["benefit_land"][pi, oi_arr]
 
         r_v = rel["victim"]
         r_b = rel["benefit"]
@@ -962,11 +975,47 @@ class Island(GridIslandBase):
 
         return scores
 
+    def _shuffle_neighbor_permissions(self, graph: Dict[str, Any], scores: np.ndarray) -> np.ndarray:
+        """Randomize whom each owner admits across shared borders, preserving that owner's count.
+
+        Keep decisions about distant travelers intact. The set of people who
+        ultimately reach a destination may change, even with identical quotas.
+        """
+        permits = scores > self.decision_threshold
+        rng = np.random.default_rng([int(self._random_seed), self.current_round, 937])
+        owners = graph["comp_owner"]
+        self.last_changed_permissions = 0
+        for owner in self.current_members:
+            adjacent = sorted({
+                owners[nb].surviver_id
+                for cid in graph["member_comps"].get(owner.id, ())
+                for nb in graph["comp_adj_comps"][cid]
+                if owners[nb] is not owner
+            })
+            if len(adjacent) < 2:
+                continue
+            row = permits[owner.surviver_id]
+            original = row[adjacent]
+            shuffled = rng.permutation(original)
+            self.last_changed_permissions += int(np.count_nonzero(original != shuffled))
+            row[adjacent] = shuffled
+        return permits
+
     def get_neighbors(self) -> None:
+        self.last_changed_permissions = 0
+        if not self.current_members:
+            return
         self._ensure_overlap_cache()
         comp_graph = self.land.build_component_graph()
         static_p = self.config.static_clear_prob
-        if static_p is not None:
+        if self.config.shuffle_neighbor_permissions:
+            if not self.config.direct_memory_only or static_p is not None or self.enable_learning:
+                raise ValueError("Shuffling requires direct memory, inherited decisions and no static override")
+            # With no reach-count cues these scores are fixed throughout the search.
+            ctx = self._build_clear_fast_ctx()
+            self._static_clear_matrix = self._shuffle_neighbor_permissions(comp_graph, ctx["static_scores"])
+            fast_ctx = None
+        elif static_p is not None:
             n = len(self.current_members)
             p_clamped = float(np.clip(float(static_p), 0.0, 1.0))
             if p_clamped <= 0.0:
@@ -1039,8 +1088,8 @@ class Island(GridIslandBase):
             len(candidates) >= 8
             and (backend is None or backend == "inner product")
             and not (member.enable_learning and getattr(member, "use_learning_heuristics", False))
-            and self._overlap_cache is not None
-            and len(self._overlap_cache) == 3
+            and (self.config.direct_memory_only
+                 or (self._overlap_cache is not None and len(self._overlap_cache) == 3))
             and len(self.relationship_dict) == 3
             and member.surviver_id is not None
         )
@@ -1495,7 +1544,7 @@ class Island(GridIslandBase):
             return
 
         # Attacking a member of the same color group breaks coalition alignment / triggers schism
-        if same_color:
+        if self.config.color_schisms and same_color:
             if was_founder_color:
                 if self.config.fresh_schism_color:
                     member_1._current_color = self._fresh_distinct_color(
@@ -1599,6 +1648,7 @@ class Island(GridIslandBase):
         *,
         apply_synergy: bool = True,
         spend_cap: Optional[float] = None,
+        endowment: bool = False,
     ) -> float:
         """Transfer cargo from member_1 to member_2; optionally propagate genes & coalition color."""
         if member_1 is member_2 or member_1.autopsy() or member_2.autopsy():
@@ -1659,7 +1709,7 @@ class Island(GridIslandBase):
                 same_color,
                 int(member_1.coalition_id),
                 extra={
-                    "phase": "trade",
+                    "phase": "reproduce" if endowment else "trade",
                     "actor_name": str(member_1.name),
                     "target_name": str(member_2.name),
                     "gained": round(gained, 2),
@@ -1862,6 +1912,8 @@ class Island(GridIslandBase):
         parameter_influence: bool = True,
         assigned_pos: Optional[np.ndarray] = None,
         propagate_color: bool = True,
+        *,
+        endowment: bool = False,
     ) -> None:
         """Transfer member_1's tile farthest from self and closest to member_2 (or assigned_pos)."""
         if member_1.land_num == 0:
@@ -1902,7 +1954,7 @@ class Island(GridIslandBase):
             same_color,
             int(member_1.coalition_id),
             extra={
-                "phase": "land",
+                "phase": "reproduce" if endowment else "land",
                 "actor_name": str(member_1.name),
                 "target_name": str(member_2.name),
                 "summary": f"{member_1.name} shared tile ({farthest_pos[0]}, {farthest_pos[1]}) with {member_2.name}",
@@ -1990,8 +2042,8 @@ class Island(GridIslandBase):
         self.relationship_modify("benefit", child, member_1, member_1_give)
         self.relationship_modify("benefit", child, member_2, member_2_give)
 
-        c1_gift = self._offer(member_1, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
-        c2_gift = self._offer(member_2, child, parameter_influence=False, propagate_color=False, apply_synergy=False)
+        c1_gift = self._offer(member_1, child, parameter_influence=False, propagate_color=False, apply_synergy=False, endowment=True)
+        c2_gift = self._offer(member_2, child, parameter_influence=False, propagate_color=False, apply_synergy=False, endowment=True)
 
         center_pos = (member_1.center_of_land(self.land) + member_2.center_of_land(self.land)) / 2
         land_given_1 = 0
@@ -2000,13 +2052,13 @@ class Island(GridIslandBase):
             if member_1.land_num > 1:
                 before = member_1.land_num
                 self._offer_land(
-                    member_1, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False
+                    member_1, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False, endowment=True
                 )
                 land_given_1 += max(0, before - member_1.land_num)
             if member_2.land_num > 1:
                 before = member_2.land_num
                 self._offer_land(
-                    member_2, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False
+                    member_2, child, parameter_influence=False, assigned_pos=center_pos, propagate_color=False, endowment=True
                 )
                 land_given_2 += max(0, before - member_2.land_num)
 
@@ -2020,7 +2072,12 @@ class Island(GridIslandBase):
             acc[1] += child_cargo_credit
             acc[2] += child_land_credit
 
-        if float(self.config.color_adopt_prob) > 0.0:
+        if not self.config.color_schisms and self.config.color_adopt_prob == 0.0:
+            # The map can follow one parent's line without consuming a behavioral draw.
+            parent = member_1 if self._color_rng.integers(2) == 0 else member_2
+            child._current_color = parent._current_color.copy()
+            child.coalition_id = int(parent.coalition_id)
+        elif float(self.config.color_adopt_prob) > 0.0:
             if int(member_1.coalition_id) == int(member_2.coalition_id):
                 color_parent = member_1
             elif getattr(self.config, "birth_color_mode", "random_parent") == "majority_parent":
@@ -2069,14 +2126,18 @@ class Island(GridIslandBase):
         return child
 
     def reproduce(self, prob_of_reproduce: float = 1.0) -> None:
-        """Execute bilateral reproduction decisions among mutually cleared neighbors."""
+        """Use the same start-of-round contact snapshot as raids and gifts."""
         for member in self.shuffled_members:
             if member.autopsy() or not self._is_living(member):
                 continue
             self._maintain_neighbor_list(member)
+            partner_ids = member.current_clear_list
+            if self.config.adjacent_reproduction:
+                # Direct refusals still share a border. Never cross a refused intermediate tile.
+                partner_ids = partner_ids + member.current_self_blocked_list
             partner_list = self._find_targets(
                 member=member,
-                target_list=self._convert_id_list_to_member_list(member.current_clear_list),
+                target_list=self._convert_id_list_to_member_list(partner_ids),
                 decision_name="reproduce",
                 prob_of_action=prob_of_reproduce,
                 other_requirements=_requirement_for_reproduction,
@@ -2615,6 +2676,9 @@ class Island(GridIslandBase):
             "immediate_conquest",
             "recover_before_upkeep",
             "fresh_schism_color",
+            "direct_memory_only",
+            "adjacent_reproduction",
+            "color_schisms",
             "use_overlap_cache",
             "colonize",
             "strip_global_context",
@@ -2782,6 +2846,7 @@ class Island(GridIslandBase):
             use_learning_heuristics=bool(self.config.learning_heuristics),
             init_demographics_mode=self.config.init_demographics_mode,
         )
+        member._display_config = self.config
         n_in = len(Member._DECISION_INPUT_NAMES)
         for act in Member._DECISION_NAMES:
             raw_vec = np.asarray(params.get(act, np.zeros(n_in, dtype=float)), dtype=float).copy()

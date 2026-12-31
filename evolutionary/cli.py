@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 
 from evolutionary.analyzer import Analyzer
 from evolutionary.config import (
+    DEFAULT_PRESET,
     PRESET_NAMES,
     SimulationConfig,
     VALID_LEARNING_MODES,
@@ -40,11 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--preset",
         type=str,
         choices=PRESET_NAMES,
-        default=None,
-        help="Start from a curated World Law preset (other flags override preset values)",
+        default=DEFAULT_PRESET,
+        help="Starting world preset (default: %(default)s). Other flags override preset values.",
     )
-    parser.add_argument("--members", type=int, default=None, help="Initial population (default: 30 or preset)")
-    parser.add_argument("--land", type=_parse_land_shape, default=None, help="Grid size WxH (default: 15x15 or preset)")
+    parser.add_argument("--members", type=int, default=None, help="Initial population (preset if omitted)")
+    parser.add_argument("--land", type=_parse_land_shape, default=None, help="Grid size WxH (preset if omitted)")
     parser.add_argument("--rounds", type=int, default=50, help="Number of rounds to simulate (default: 50)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
     parser.add_argument(
@@ -97,12 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_config_from_args(args: argparse.Namespace) -> SimulationConfig:
-    """Resolve CLI arguments and optional preset into a SimulationConfig."""
-    base = (
-        SimulationConfig.preset(args.preset)
-        if args.preset is not None
-        else SimulationConfig()
-    )
+    """Build the selected preset with any explicit CLI overrides."""
+    base = SimulationConfig.preset(args.preset)
     overrides: Dict[str, Any] = {
         "rounds": int(args.rounds),
         "random_seed": int(args.seed),
@@ -182,11 +179,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(final_summary, indent=2, default=str))
     else:
         clusters = final_summary["color_clusters"]
+        group_label = "lineages" if not config.color_schisms and config.color_adopt_prob == 0.0 else "coalitions"
         print(
             f"\nDone after {final_summary['rounds_completed']} rounds: "
             f"pop={final_summary['final_population']} "
             f"(total ever={final_summary['total_members_ever']}), "
-            f"coalitions={clusters['num_groups']} "
+            f"{group_label}={clusters['num_groups']} "
             f"(dominant={clusters['largest_group_share']:.1%})."
         )
     return 0

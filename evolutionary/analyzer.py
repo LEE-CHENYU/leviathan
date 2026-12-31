@@ -27,8 +27,17 @@ class Analyzer:
     def __init__(self, island: Island) -> None:
         self.island = island
         self.path: Optional[str] = None
-        self.param_label_list: List[str] = _default_param_labels()
-        self.expected_dim: int = len(Member._DECISION_NAMES) * len(Member._DECISION_INPUT_NAMES)
+        # Keep legacy analyses intact. In the minimal model, neutral storage
+        # positions would otherwise appear as unexplained behavioral diversity.
+        cfg = self.island.config
+        inactive = cfg.inactive_input_indices() if cfg.direct_memory_only else ()
+        width = len(Member._DECISION_INPUT_NAMES)
+        self.active_inputs = [i for i in range(width) if i not in inactive]
+        self.active_genes = [i for i in range(width * len(Member._DECISION_NAMES))
+                             if i % width in self.active_inputs]
+        labels = _default_param_labels()
+        self.param_label_list = [labels[i] for i in self.active_genes]
+        self.expected_dim = len(self.active_genes)
         self.pca_components: Optional[np.ndarray] = None
         self.monster_array: np.ndarray = np.empty((0, self.expected_dim))
         if self.island.current_members:
@@ -42,7 +51,7 @@ class Analyzer:
             self.monster_array = np.empty((0, self.expected_dim))
             return self.monster_array
         self.monster_array = np.vstack(
-            [member.genome_vector() for member in self.island.current_members]
+            [member.genome_vector()[self.active_genes] for member in self.island.current_members]
         )
         return self.monster_array
 
@@ -53,11 +62,11 @@ class Analyzer:
         out: Dict[str, float] = {}
         for name in Member._DECISION_NAMES:
             mat = np.vstack([m._ensure_parameter_length(name) for m in self.island.current_members])
-            out[name] = float(np.mean(np.var(mat, axis=0)))
+            out[name] = float(np.mean(np.var(mat[:, self.active_inputs], axis=0)))
         return out
 
     def color_clusters(self) -> Dict[str, Any]:
-        """Summarize coalition clusters formed via cultural color propagation."""
+        """Count color groups, which record a single line of descent in minimal worlds."""
         counts = Counter(
             tuple(int(c) for c in m._current_color) for m in self.island.current_members
         )

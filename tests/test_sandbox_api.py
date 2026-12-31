@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from evolutionary import SimulationConfig, unpack_binary_frame
-from sandbox.app import create_app
+from sandbox.app import build_parser, create_app
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def client():
         land_shape=(10, 10),
         random_seed=42,
     )
-    app = create_app(config=cfg, auto_play=False)
+    app = create_app(config=cfg, preset="modern", auto_play=False)
     with TestClient(app) as tc:
         yield tc
 
@@ -78,6 +78,51 @@ def test_static_health_state_and_binary_frame(client: TestClient):
     frame = _assert_valid_lvf1(r_frame.content)
     assert (frame["H"], frame["W"]) == (10, 10)
     assert frame["metadata"]["metrics"]["population"] == 12
+
+
+def test_default_world_and_reset_use_minimal_preset():
+    assert build_parser().parse_args([]).preset == "minimal"
+    with TestClient(create_app()) as client:
+        state = client.get("/api/state").json()
+        assert state["preset"] == "minimal"
+        assert state["presets"][0]["id"] == "minimal"
+        assert {p["id"] for p in state["presets"]} == set(SimulationConfig.PRESET_NAMES)
+
+        frame = _assert_valid_lvf1(client.get("/api/frame.bin").content)
+        assert (frame["H"], frame["W"]) == (24, 24)
+        assert frame["metadata"]["metrics"]["population"] == 36
+        laws = frame["metadata"]["laws"]
+        assert laws == state["metadata"]["laws"]
+        assert laws["direct_memory_only"] is True
+        assert laws["adjacent_reproduction"] is True
+        assert laws["color_visible"] is False
+        assert laws["color_schisms"] is False
+        assert laws["color_adopt_prob"] == 0.0
+        assert laws["parameter_influence"] == 0.0
+        assert laws["trade_synergy"] == 1.0
+        assert laws["seasonal_amplitude"] == 0.0
+        assert laws["learning_mode"] == "none"
+
+        agent_id = frame["metadata"]["agents"][0]["id"]
+        genes = client.get(f"/api/inspect/{agent_id}").json()["editable_genes"]
+        assert "bias" in {gene["input"] for gene in genes}
+        assert not {"same_color", "benefit_overlap", "recent_help_received", "recent_harm_received"} & {
+            gene["input"] for gene in genes
+        }
+
+        result = client.post("/api/control", json={"cmd": "reset", "seed": 7}).json()
+        assert result["preset"] == "minimal"
+        assert client.get("/api/state").json()["metadata"]["laws"] == laws
+
+        result = client.post("/api/control", json={"cmd": "preset", "preset": "modern"}).json()
+        assert result["preset"] == "modern"
+        modern_laws = client.get("/api/state").json()["metadata"]["laws"]
+        assert modern_laws["color_visible"] is True
+        assert modern_laws["trade_synergy"] == 1.15
+
+        result = client.post("/api/control", json={"cmd": "preset", "preset": "minimal"}).json()
+        assert result["preset"] == "minimal"
+        assert client.get("/api/state").json()["metadata"]["laws"] == laws
 
 
 # ── Simulation Control, Tour Chapters & Live World Laws ──────────────────────

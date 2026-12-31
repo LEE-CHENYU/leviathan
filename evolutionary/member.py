@@ -306,6 +306,7 @@ class Member(IslandMemberBase):
             use_learning_heuristics=use_heuristics,
             learning_rate=lr,
         )
+        child._display_config = config
         child.parent_ids = [int(parent_1.id), int(parent_2.id)]
         child.generation = max(parent_1.generation, parent_2.generation) + 1
         child.founder_id = (
@@ -570,10 +571,15 @@ class Member(IslandMemberBase):
             ("land_sharing", "offer_land"),
             ("family", "reproduce"),
         )
+        ref = _PERSONALITY_REF_INPUTS
+        cfg = getattr(self, "_display_config", None)
+        if cfg is not None and cfg.direct_memory_only:
+            ref = ref.copy()
+            ref[list(cfg.inactive_input_indices())] = 0.0
         out: Dict[str, float] = {}
         for label, decision_name in mapping:
             vec = self._ensure_parameter_length(decision_name)
-            raw_score = float(np.dot(vec, _PERSONALITY_REF_INPUTS))
+            raw_score = float(np.dot(vec, ref))
             out[label] = round(_sigmoid(raw_score / 1.5), 4)
         return out
 
@@ -656,11 +662,13 @@ class Member(IslandMemberBase):
         inv_max_nb = 1.0 / cls._MAX_NEIGHBOR
         tanh = math.tanh
 
+        cfg = getattr(island, "config", None)
+        direct = cfg is not None and cfg.direct_memory_only
         v0 = self.overall_productivity * inv_max_prod
         v1 = self.vitality * inv_max_vit
         v2 = tanh(self.cargo * cargo_scale)
         v3 = self.age * inv_max_age
-        v4 = tanh(len(self.current_clear_list) * inv_max_nb)
+        v4 = 0.0 if direct else tanh(len(self.current_clear_list) * inv_max_nb)
 
         if object is None:
             vals = (
@@ -684,13 +692,15 @@ class Member(IslandMemberBase):
         v6 = object.vitality * inv_max_vit
         v7 = tanh(object.cargo * cargo_scale)
         v8 = object.age * inv_max_age
-        v9 = tanh(len(object.current_clear_list) * inv_max_nb)
+        v9 = 0.0 if direct else tanh(len(object.current_clear_list) * inv_max_nb)
 
         pi = self.surviver_id
         oi = object.surviver_id
         cache = getattr(island, "_overlap_cache", None)
         rel_dict = island.relationship_dict
-        if (
+        if direct:
+            v10 = v11 = v12 = 0.0
+        elif (
             cache is not None
             and pi is not None
             and oi is not None
@@ -733,15 +743,17 @@ class Member(IslandMemberBase):
                 float(rels[3]), float(rels[4]), float(rels[5]),
             )
 
-        oid = object.id
-        mem = self.interaction_memory
-        recent_help = mem["benefit_received"].get(oid, 0.0) + 2.0 * mem["land_received"].get(oid, 0.0)
-        recent_harm = mem["attack_received"].get(oid, 0.0)
-        inv_rel_scale = 1.0 / cls._RELATION_SCORE_SCALE
-        v19 = tanh(recent_help * inv_rel_scale)
-        v20 = tanh(recent_harm * inv_rel_scale)
+        if direct:
+            v19 = v20 = 0.0
+        else:
+            oid = object.id
+            mem = self.interaction_memory
+            recent_help = mem["benefit_received"].get(oid, 0.0) + 2.0 * mem["land_received"].get(oid, 0.0)
+            recent_harm = mem["attack_received"].get(oid, 0.0)
+            inv_rel_scale = 1.0 / cls._RELATION_SCORE_SCALE
+            v19 = tanh(recent_help * inv_rel_scale)
+            v20 = tanh(recent_harm * inv_rel_scale)
 
-        cfg = getattr(island, "config", None)
         if cfg is None or cfg.color_visible:
             c1 = self._current_color
             c2 = object._current_color

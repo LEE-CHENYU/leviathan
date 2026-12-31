@@ -6,15 +6,13 @@ It shares the common grid, member, population, and relationship-matrix substrate
 
 ## How Decisions Work
 
-Each agent (`Member`) carries a genome (`parameter_dict`): 5 continuous weight vectors (for `attack`, `offer`, `reproduce`, `clear`, and `offer_land`), each multiplying 21 normalized local & relational inputs:
+Each agent (`Member`) carries five inherited weight vectors (`parameter_dict`), one each for `attack`, `offer`, `reproduce`, `clear`, and `offer_land`. The CLI and Playable Sandbox start with the `minimal` preset. Fifteen inputs drive each decision.
 
-- Self state: productivity, vitality, cargo, age, cleared neighbor count
-- Target state: productivity, vitality, cargo, age, cleared neighbor count
-- Relationship network overlaps: `victim_overlap`, `benefit_overlap`, `benefit_land_overlap`
-- Pairwise normalized memories: passive/active victim, benefit, and land-gift histories
-- Recent decayed interaction memories: `recent_help_received`, `recent_harm_received`
+- Productivity, vitality, cargo, and age of the acting creature and its target
+- The pair's accumulated history of raids, food gifts, and land gifts, tracked in each direction
+- A constant input that lets each action evolve a baseline tendency
 
-A decision triggers whenever the inner product exceeds the threshold:
+A score above the threshold triggers the decision.
 
 ```
 score = dot(parameter_dict[action], inputs) > threshold
@@ -24,10 +22,9 @@ No LLM calls, API keys, or external servers are required.
 
 ### Evolution & Emergent Order Mechanisms
 
-1. **Biological selection & mutation**: Qualified mutually cleared neighbors reproduce (`_bear`), producing offspring whose productivity and gene vectors inherit a mutated average of both parents.
-2. **Cultural transmission & coalition coloring**: Gifting cargo (`_offer`) or land (`_offer_land`) slightly shifts the recipient's gene vector toward the giver (`parameter_influence`) and spreads the giver's coalition color (`_current_color`). Attacking a same-color agent resets the attacker's color.
-3. **Emergent passage networks**: Agents recursively explore neighbors across tiles whose owners grant `clear` passage, creating endogenous trade/reproduction/conflict networks.
-4. **Opt-in within-lifetime learning**: Pure evolutionary selection is the default (`enable_learning=False`). Pass `enable_learning=True` (or `--learning`) to enable reward-gradient updates and strategy-profile switching.
+In Minimal Island, creatures whose territories touch can reproduce across a closed border when both choose to do so and can afford the costs. Offspring inherit traits from both parents and the map color of one. Creatures can grant `clear` passage, which opens routes for interactions across multiple territories. Gifts transfer existing food and harvests follow the map's fertility.
+
+Other presets retain their established rules, including the use of additional inputs such as neighbor counts, shared connections, recent help or harm, and color where enabled. Choose `--preset modern` for the Modern Balanced model with seasonal harvests, gift-based persuasion, trade bonuses, and team colors. Within-lifetime learning remains opt-in with `--learning` or `--learning-mode`.
 
 ## Quick Start
 
@@ -39,17 +36,19 @@ python -m evolutionary.cli --members 30 --land 15x15 --rounds 100 --seed 42
 python scripts/run_evolutionary.py --members 30 --land 15x15 --rounds 100 --seed 42
 ```
 
+For the Playable Sandbox, run `python scripts/run_sandbox.py --paused` and open `http://127.0.0.1:8050/`. Switch models through **World Preset** or pass `--preset` when launching the server.
+
 ### Python API
 
 ```python
 from evolutionary import Engine, SimulationConfig, Analyzer
 
-config = SimulationConfig(
+config = SimulationConfig.preset(
+    "minimal",
     init_member_num=30,
     land_shape=(15, 15),
     rounds=100,
     random_seed=42,
-    enable_learning=False,  # pure evolutionary selection
 )
 engine = Engine(config=config)
 engine.run()
@@ -59,3 +58,20 @@ analyzer = Analyzer(engine.island)
 print(analyzer.color_clusters())
 print(analyzer.gene_variance())
 ```
+
+`SimulationConfig()` keeps the programmatic defaults used by existing scripts.
+
+For every preset, parental food and land endowments now carry `phase="reproduce"` in the event stream. Count voluntary gifts using `offer` events with `phase="trade"` and `offer_land` events with `phase="land"`. The aggregate benefit totals still include transfers to newborns.
+
+### Reproducing the passage study
+
+The [minimal island lens](../lemmata/lenses/minimal-island.yaml) connects the rules, the closed-border control and the shuffled-permission comparison. All study scripts run from the repository root. A clean checkout can regenerate the local data with the following commands.
+
+```bash
+lemmata track --study "Families and passage on the minimal island" --claim MIN-01,MIN-02 -- .venv/bin/python scripts/explore/run_minimal.py --name baseline
+lemmata track --study "Families and passage on the minimal island" --claim MIN-01,MIN-02 -- .venv/bin/python scripts/explore/run_minimal.py --name baseline --plot-only
+```
+
+Each starting island runs under eight settings. Two mating rules crossed with three fixed passage probabilities provide six controls. In the other two settings owners choose who may travel, with an optional shuffle among immediate neighbors. That shuffle preserves each owner's local grant count at its current state. It can change who ultimately reaches a destination. Newborn endowments are counted separately and pairs continue playing until the last resident dies or 300 rounds pass.
+
+To reproduce the larger maps locally, use `scripts/explore/replicate_minimal.py --local --host Haku --workers 4` and repeat with `--host Mononoke` for the other seed block. Run `scripts/explore/plot_minimal.py` with the same Python interpreter once both blocks are complete. Each simulation script protects existing HDF5 output from accidental replacement.

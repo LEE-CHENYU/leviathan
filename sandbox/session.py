@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from evolutionary.chronicle import Chronicle, _clip_rgb
-from evolutionary.config import SimulationConfig
+from evolutionary.config import DEFAULT_PRESET, PRESET_METADATA, SimulationConfig
 from evolutionary.engine import Engine
 from evolutionary.member import Member
 from evolutionary.snapshot import (
@@ -24,6 +24,12 @@ from sandbox.multiverse import MULTIVERSE_AXIS_PRESETS, MultiverseRunner
 
 
 PRESET_INFO: List[Dict[str, str]] = [
+    {
+        "id": "minimal",
+        "name": PRESET_METADATA["minimal"]["label"],
+        "description": PRESET_METADATA["minimal"]["description"],
+        "terrain_preset": SimulationConfig.preset("minimal").terrain_preset,
+    },
     {
         "id": "modern",
         "name": "Modern Balanced",
@@ -217,14 +223,14 @@ class SandboxSession:
         self,
         config: Optional[SimulationConfig] = None,
         *,
-        preset: str = "modern",
+        preset: str = DEFAULT_PRESET,
         paused: bool = True,
         fps: float = 8.0,
     ) -> None:
         self.lock = threading.RLock()
         self.paused: bool = bool(paused)
         self.fps: float = float(max(0.5, min(30.0, fps)))
-        self.preset_name: str = str(preset or "modern")
+        self.preset_name: str = str(preset or DEFAULT_PRESET).strip().lower()
         self.active_chapter: Optional[str] = None
 
         self.chronicle = Chronicle(max_events=160, replay_capacity=120, trace_capacity=300)
@@ -241,8 +247,8 @@ class SandboxSession:
             try:
                 config = SimulationConfig.preset(self.preset_name)
             except (ValueError, KeyError):
-                self.preset_name = "modern"
-                config = SimulationConfig.preset("modern")
+                self.preset_name = DEFAULT_PRESET
+                config = SimulationConfig.preset(DEFAULT_PRESET)
 
         self.engine = Engine(config=config)
         self._record_current_frame()
@@ -374,7 +380,7 @@ class SandboxSession:
         preset_name: Optional[str],
         params: Dict[str, Any],
     ) -> Tuple[SimulationConfig, str]:
-        base_name = str(preset_name or self.preset_name or "modern")
+        base_name = str(preset_name or self.preset_name or DEFAULT_PRESET).strip().lower()
         if base_name == "arena":
             base_name = "modern"
 
@@ -407,8 +413,8 @@ class SandboxSession:
         try:
             cfg = SimulationConfig.preset(base_name, **overrides)
         except (ValueError, KeyError):
-            base_name = "modern"
-            cfg = SimulationConfig.preset("modern", **overrides)
+            base_name = DEFAULT_PRESET
+            cfg = SimulationConfig.preset(DEFAULT_PRESET, **overrides)
 
         # Ensure init_member_num strictly fits inside land_shape
         max_members = max(2, cfg.land_shape[0] * cfg.land_shape[1] - 2)

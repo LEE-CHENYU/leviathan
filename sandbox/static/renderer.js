@@ -329,7 +329,7 @@ export function getCanvasLegendSpec({
 
   if (lens === 'empires') {
     if (colorVisible === false) {
-      title = 'Empires & Borders';
+      title = 'Creature Territories';
       subtitle = 'Each outlined patch belongs to one independent creature.';
       modeNote = 'Team Color Sight: OFF (lineage colors only)';
       items.push(

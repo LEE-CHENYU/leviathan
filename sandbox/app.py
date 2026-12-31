@@ -24,7 +24,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, WebS
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from evolutionary.config import SimulationConfig
+from evolutionary.config import DEFAULT_PRESET, PRESET_NAMES, SimulationConfig
 from sandbox.session import SandboxSession
 
 
@@ -61,7 +61,7 @@ def websockets_available() -> bool:
 def create_app(
     config: Optional[SimulationConfig] = None,
     *,
-    preset: str = "modern",
+    preset: str = DEFAULT_PRESET,
     auto_play: bool = False,
     fps: float = 8.0,
 ) -> FastAPI:
@@ -605,9 +605,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8050, help="Bind port (default: 8050)")
     parser.add_argument(
         "--preset",
-        type=str,
-        default="modern",
-        help="Starting world preset: modern, silk_road, tribal_wars, mountain_divide, classic (default: modern)",
+        type=lambda value: value.strip().lower(),
+        choices=PRESET_NAMES,
+        default=DEFAULT_PRESET,
+        help="Starting world preset (default: %(default)s)",
     )
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed override")
     parser.add_argument("--members", type=int, default=None, help="Optional initial population override")

@@ -20,7 +20,9 @@ VALID_TERRAIN_PRESETS: Tuple[str, ...] = (
     "gradient",
 )
 
+DEFAULT_PRESET = "minimal"
 PRESET_NAMES: Tuple[str, ...] = (
+    DEFAULT_PRESET,
     "modern",
     "silk_road",
     "tribal_wars",
@@ -29,6 +31,11 @@ PRESET_NAMES: Tuple[str, ...] = (
 )
 
 PRESET_METADATA: Dict[str, Dict[str, str]] = {
+    "minimal": {
+        "name": "minimal",
+        "label": "Minimal Island",
+        "description": "Neighbors remember past encounters. Gifts simply change hands and colors show ancestry.",
+    },
     "modern": {
         "name": "modern",
         "label": "Modern Balanced",
@@ -57,6 +64,19 @@ PRESET_METADATA: Dict[str, Dict[str, str]] = {
 }
 
 _PRESET_KWARGS: Dict[str, Dict[str, Any]] = {
+    "minimal": {
+        "land_shape": (24, 24),
+        "init_member_num": 36,
+        "terrain_preset": "oases",
+        "free_genome_bounds": True,
+        "direct_memory_only": True,
+        "adjacent_reproduction": True,
+        "color_visible": False,
+        "color_adopt_prob": 0.0,
+        "color_schisms": False,
+        "parameter_influence": 0.0,
+        "trade_synergy": 1.0,
+    },
     "modern": {
         "land_shape": (24, 24),
         "init_member_num": 36,
@@ -191,8 +211,19 @@ class SimulationConfig:
     init_clear_bias: Optional[float] = None    # Uniform founder clear-bias init for Q-01 hysteresis tests
     monomorphic_init: bool = False             # True clones founder 0 genome across all founders (Q-03)
 
+    # Minimal island. Keep the v2 storage layout and explicit legacy presets reproducible.
+    direct_memory_only: bool = False  # omit reach counts, third-party overlap and recent duplicate cues
+    adjacent_reproduction: bool = False  # allow immediate neighbors even without a travel permit
+    color_schisms: bool = True  # when off, attacks never reassign a banner
+    shuffle_neighbor_permissions: bool = False  # experimental control, direct neighbors only
+
     PRESET_NAMES: ClassVar[Tuple[str, ...]] = PRESET_NAMES
     PRESET_METADATA: ClassVar[Dict[str, Dict[str, str]]] = PRESET_METADATA
+
+    def inactive_input_indices(self) -> Tuple[int, ...]:
+        """Inactive positions in Member._DECISION_INPUT_NAMES for this ruleset."""
+        hidden = (4, 9, 10, 11, 12, 19, 20) if self.direct_memory_only else ()
+        return hidden if self.color_visible else hidden + (21,)
 
     def resolved_learning_mode(self) -> str:
         """Resolve effective learning mode: 'none', 'baldwin', or 'lamarckian'."""
@@ -214,6 +245,9 @@ class SimulationConfig:
             else float(self.parameter_influence)
         )
         return {
+            "direct_memory_only": self.direct_memory_only,
+            "adjacent_reproduction": self.adjacent_reproduction,
+            "color_schisms": self.color_schisms,
             "color_visible": bool(self.color_visible),
             "loot_efficiency": float(self.loot_efficiency),
             "attack_cost": float(self.attack_cost),
@@ -250,6 +284,7 @@ class SimulationConfig:
 
 
 __all__ = [
+    "DEFAULT_PRESET",
     "PRESET_METADATA",
     "PRESET_NAMES",
     "SimulationConfig",
